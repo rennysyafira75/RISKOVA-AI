@@ -9,12 +9,9 @@ import pandas as pd
 from pypdf import PdfReader
 import streamlit as st
 
-# ==========================================
-# KONFIGURASI HALAMAN & GAYA VISUAL DASHBOARD
-# ==========================================
 st.set_page_config(
     page_title="RISKOVA AI",
-    page_icon="📊",
+    page_icon="🛡️",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -23,11 +20,16 @@ st.markdown(
     """
     <style>
         .stApp {
-            background-color: #f4f7fb;
-            color: #132238;
+            background-color: #eef3f9;
+            color: #0f2342;
+        }
+        .block-container {
+            padding-top: 1.1rem;
+            padding-bottom: 2rem;
+            max-width: 100%;
         }
         [data-testid="stSidebar"] {
-            background: linear-gradient(180deg, #0d2342 0%, #163663 100%);
+            background: linear-gradient(180deg, #0d2647 0%, #143763 100%);
         }
         [data-testid="stSidebar"] * {
             color: #f8fafc !important;
@@ -43,51 +45,93 @@ st.markdown(
             color: #0f172a !important;
         }
         [data-testid="stSidebar"] button {
-            color: #0d2342 !important;
-            background-color: #e2e8f0 !important;
-            border: none !important;
+            color: #0d2647 !important;
+            background-color: #e6eef8 !important;
+            border: 1px solid #cbd5e1 !important;
             font-weight: 600 !important;
         }
-        .riskova-header {
+        .top-tagline-bar {
             background: #ffffff;
-            border: 1px solid #dbe4f0;
-            border-left: 6px solid #163663;
-            border-radius: 12px;
-            padding: 16px 22px;
-            margin-bottom: 16px;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
-        }
-        .riskova-title {
-            font-size: 1.5rem;
-            font-weight: 700;
-            color: #0d2342;
-            margin: 0;
-        }
-        .riskova-sub {
-            font-size: 0.9rem;
-            color: #475569;
-            margin: 4px 0 0 0;
-        }
-        .riskova-card {
-            background: #ffffff;
-            border: 1px solid #dbe4f0;
-            border-radius: 12px;
-            padding: 16px 18px;
+            border: 1px solid #d7e2f0;
+            border-radius: 10px;
+            padding: 10px 18px;
             margin-bottom: 14px;
-            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: 0 1px 4px rgba(13, 38, 71, 0.04);
         }
-        .riskova-card-title {
-            font-size: 1rem;
+        .tagline-italic {
+            font-style: italic;
+            color: #334155;
+            font-size: 0.95rem;
+        }
+        .card-box {
+            background: #ffffff;
+            border: 1px solid #d7e2f0;
+            border-radius: 12px;
+            padding: 14px 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 2px 6px rgba(13, 38, 71, 0.04);
+        }
+        .card-hdr {
+            font-size: 0.98rem;
             font-weight: 700;
-            color: #0d2342;
+            color: #0d2647;
+            margin-bottom: 10px;
+        }
+        .kpi-mini {
+            background: #f8fbff;
+            border: 1px solid #dce6f2;
+            border-radius: 10px;
+            padding: 10px 12px;
             margin-bottom: 8px;
         }
-        [data-testid="stMetric"] {
-            background-color: #ffffff;
-            border: 1px solid #dbe4f0;
-            border-radius: 12px;
-            padding: 12px 16px;
-            box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+        .kpi-lbl {
+            font-size: 0.78rem;
+            color: #475569;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .kpi-val {
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: #0d2647;
+            margin-top: 2px;
+        }
+        .badge-soft {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            background: #e0f2fe;
+            color: #0369a1;
+        }
+        .badge-warn {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            background: #fef3c7;
+            color: #92400e;
+        }
+        .badge-high {
+            display: inline-block;
+            padding: 2px 10px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 700;
+            background: #fee2e2;
+            color: #991b1b;
+        }
+        [data-baseweb="tag"] {
+            background-color: #1e40af !important;
+            color: #ffffff !important;
+        }
+        [data-baseweb="tag"] span {
+            color: #ffffff !important;
         }
     </style>
     """,
@@ -115,6 +159,16 @@ DEFAULT_PRIVATE_TAXES = [
     "PPh Final",
     "PBB",
 ]
+SIDEBAR_MENUS = [
+    "Beranda",
+    "Chat AI",
+    "Analisis Risiko",
+    "Analisis Pajak",
+    "Analisis Keuangan",
+    "Data & Grafik",
+    "Laporan",
+    "Pengaturan",
+]
 
 
 def slugify_id(name: str) -> str:
@@ -127,10 +181,9 @@ def default_project(proj_id: str, proj_name: str) -> dict:
         "id": proj_id,
         "name": proj_name,
         "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-        "active_menu": "Beranda & Chat AI",
+        "active_menu": "Beranda",
         "sector": "Pemerintah Daerah",
         "entity_name": "",
-        "sub_sector": "Keuangan Daerah / Sektor Publik",
         "selected_taxes": ["Pajak Hotel", "Pajak Restoran", "Pajak Hiburan"],
         "custom_tax_pool": [],
         "start_year": 2022,
@@ -155,10 +208,9 @@ def default_project(proj_id: str, proj_name: str) -> dict:
             {
                 "role": "assistant",
                 "content": (
-                    f"Selamat datang di **RISKOVA AI** (Project: **{proj_name}**). "
-                    "Pilih sektor dan isi parameter analisis di sebelah kanan, unggah data jika ada, "
-                    "lalu ajukan pertanyaan di chat ini. Jika data atau aturan belum tersedia, "
-                    "saya akan menyampaikannya secara jujur."
+                    "Halo! Saya **RISKOVA AI**. Silakan atur sektor, nama daerah/perusahaan, "
+                    "periode, dan tarif di **Pengaturan Analisis** (panel kanan), unggah data jika ada, "
+                    "lalu ajukan pertanyaan. Jika data atau aturan belum tersedia, saya akan menyampaikannya apa adanya."
                 ),
             }
         ],
@@ -262,14 +314,14 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
 
     if ext in [".xlsx", ".xls", ".csv"]:
         df = pd.read_csv(uploaded_file) if ext == ".csv" else pd.read_excel(uploaded_file)
-        summary_lines.append(f"Jumlah baris: {len(df)}, kolom: {', '.join(map(str, df.columns[:10]))}")
+        summary_lines.append(f"Baris: {len(df)}, Kolom: {', '.join(map(str, df.columns[:10]))}")
 
         if df.duplicated().sum() > 0:
-            warnings.append(f"Ditemukan {int(df.duplicated().sum())} baris duplikat persis.")
+            warnings.append(f"Terdapat {int(df.duplicated().sum())} baris duplikat persis.")
 
         null_cols = [f"{c} ({int(n)} kosong)" for c, n in df.isna().sum().items() if n > 0]
         if null_cols:
-            warnings.append("Nilai kosong terdeteksi pada: " + ", ".join(null_cols[:5]) + ".")
+            warnings.append("Nilai kosong pada: " + ", ".join(null_cols[:5]) + ".")
 
         year_col = next((c for c in df.columns if "tahun" in str(c).lower() or "year" in str(c).lower()), None)
         if year_col is not None:
@@ -277,7 +329,7 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
             expected_yrs = list(range(min(start_year, end_year), max(start_year, end_year) + 1))
             missing_yrs = [y for y in expected_yrs if y not in yrs]
             if missing_yrs:
-                warnings.append(f"Data periode {', '.join(map(str, missing_yrs))} belum ada di file.")
+                warnings.append(f"Data tahun {', '.join(map(str, missing_yrs))} belum ada di file.")
 
         num_cols = []
         for col in df.columns:
@@ -294,20 +346,20 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
                     break
 
             if (df[main_col] < 0).sum() > 0:
-                warnings.append(f"Ada {int((df[main_col] < 0).sum())} nilai negatif pada kolom '{main_col}'.")
+                warnings.append(f"Ada {int((df[main_col] < 0).sum())} angka negatif pada kolom '{main_col}'.")
 
             estimated_total = max(0.0, float(df[main_col].sum(skipna=True)))
-            summary_lines.append(f"Kolom utama '{main_col}' -> Total: Rp {estimated_total:,.2f}")
+            summary_lines.append(f"Kolom '{main_col}' -> Total: Rp {estimated_total:,.2f}")
 
             label_col = year_col if year_col else next((c for c in df.columns if c != main_col and df[c].dtype == object), None)
             for idx, row in df.head(25).iterrows():
-                lbl = str(row[label_col])[:28] if label_col else f"Baris {idx + 1}"
+                lbl = str(row[label_col])[:25] if label_col else f"Item {idx + 1}"
                 val = float(row[main_col]) if pd.notna(row[main_col]) else 0.0
-                chart_records.append({"label": lbl if lbl.strip() else f"Baris {idx + 1}", "value": val})
+                chart_records.append({"label": lbl if lbl.strip() else f"Item {idx + 1}", "value": val})
         else:
-            warnings.append("Tidak ditemukan kolom numerik yang jelas untuk dihitung otomatis.")
+            warnings.append("Tidak ada kolom numerik yang jelas untuk dihitung otomatis.")
 
-        summary_lines.append("Cuplikan data:\n" + df.head(8).to_string(index=False))
+        summary_lines.append("Cuplikan:\n" + df.head(8).to_string(index=False))
 
     elif ext == ".docx":
         doc = docx.Document(uploaded_file)
@@ -319,13 +371,11 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
         nums = extract_numbers(full_txt)
         if nums:
             estimated_total = sum(nums)
-            summary_lines.append(f"Angka terdeteksi di Word ({len(nums)} angka), total kasar: Rp {estimated_total:,.2f}")
-            for i, v in enumerate(nums[:20]):
-                chart_records.append({"label": f"Angka {i + 1}", "value": v})
+            summary_lines.append(f"Terbaca {len(nums)} angka di Word, jumlah kasar: Rp {estimated_total:,.2f}")
         else:
-            warnings.append("Tidak ada angka nominal jelas yang terbaca dari dokumen Word.")
-        warnings.append("File Word perlu dikonfirmasi pengguna sebelum angka dipakai sebagai dasar perhitungan resmi.")
-        summary_lines.append("Isi ringkas:\n" + full_txt[:1600])
+            warnings.append("Tidak ditemukan angka nominal yang jelas di dokumen Word.")
+        warnings.append("Dokumen Word perlu dikonfirmasi pengguna sebelum angka dipakai sebagai dasar hitung.")
+        summary_lines.append("Ringkasan teks:\n" + full_txt[:1500])
 
     elif ext == ".pdf":
         reader = PdfReader(uploaded_file)
@@ -336,21 +386,19 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
                 pages.append(f"[Hal {i + 1}] {t}")
         full_txt = "\n".join(pages)
         if not full_txt.strip():
-            warnings.append("PDF tidak memiliki teks yang bisa diekstrak (kemungkinan hasil scan).")
+            warnings.append("Teks PDF tidak terbaca (kemungkinan hasil scan gambar).")
         else:
             nums = extract_numbers(full_txt)
             if nums:
                 estimated_total = sum(nums)
-                summary_lines.append(f"Angka terdeteksi di PDF ({len(nums)} angka), total kasar: Rp {estimated_total:,.2f}")
-                for i, v in enumerate(nums[:20]):
-                    chart_records.append({"label": f"Angka {i + 1}", "value": v})
+                summary_lines.append(f"Terbaca {len(nums)} angka di PDF, jumlah kasar: Rp {estimated_total:,.2f}")
             else:
-                warnings.append("Tidak ada angka nominal jelas yang terbaca dari teks PDF.")
-        warnings.append("File PDF perlu dikonfirmasi pengguna sebelum angka dipakai sebagai dasar perhitungan resmi.")
-        summary_lines.append("Isi ringkas:\n" + full_txt[:1600])
+                warnings.append("Tidak ditemukan angka nominal yang jelas di teks PDF.")
+        warnings.append("Dokumen PDF perlu dikonfirmasi pengguna sebelum angka dipakai sebagai dasar hitung.")
+        summary_lines.append("Ringkasan teks:\n" + full_txt[:1500])
 
     else:
-        warnings.append(f"Ekstensi '{ext}' belum didukung.")
+        warnings.append(f"Format '{ext}' belum didukung.")
 
     return {
         "name": name,
@@ -364,61 +412,60 @@ def parse_uploaded_file(uploaded_file, start_year: int, end_year: int) -> dict:
     }
 
 
-def compute_deterministic_metrics(proj: dict) -> dict:
+def compute_metrics(proj: dict) -> dict:
     rows = proj.get("tax_rows", [])
     dpp = float(proj.get("dpp_amount", 0.0))
     realized = float(proj.get("realized_tax", 0.0))
     target = float(proj.get("target_tax", 0.0))
 
     calc_rows = []
-    total_calc_tax = 0.0
+    total_tax = 0.0
     for r in rows:
         rate = float(r.get("tarif", 0.0))
-        pajak_item = dpp * (rate / 100.0)
-        total_calc_tax += pajak_item
+        pajak = dpp * (rate / 100.0)
+        total_tax += pajak
         calc_rows.append({
             "Jenis Pajak": r.get("jenis", "-"),
             "Golongan / Dasar": r.get("golongan_atau_dasar") or "-",
             "Tarif (%)": round(rate, 2),
-            "Estimasi Pajak (Rp)": round(pajak_item, 2),
+            "Pajak Terhitung (Rp)": round(pajak, 2),
         })
 
-    selisih = realized - total_calc_tax
+    selisih = realized - total_tax
     capaian_pct = (realized / target * 100.0) if target > 0 else None
 
     score = 15
     reasons = []
-
     if not str(proj.get("entity_name", "")).strip():
         score += 10
         reasons.append("Nama daerah/perusahaan belum diisi.")
     if not str(proj.get("rule_source", "")).strip() or not str(proj.get("rule_effective_date", "")).strip():
         score += 15
-        reasons.append("Sumber aturan/Perda atau tanggal berlaku belum dilengkapi.")
+        reasons.append("Sumber aturan/Perda atau tanggal berlaku belum diisi.")
     if all(float(r.get("tarif", 0.0)) <= 0 for r in rows):
         score += 10
         reasons.append("Tarif pajak belum diisi atau masih 0%.")
     if proj.get("doc_ext") in [".docx", ".pdf"] and not proj.get("doc_confirmed", False):
         score += 15
-        reasons.append("Angka dari file Word/PDF belum dikonfirmasi pengguna.")
+        reasons.append("Angka dari Word/PDF belum dikonfirmasi.")
     if not proj.get("doc_name") and dpp <= 0 and realized <= 0:
         score += 15
-        reasons.append("Belum ada data dokumen maupun nominal DPP/realisasi yang diinput.")
+        reasons.append("Belum ada data dokumen maupun nominal DPP/realisasi.")
 
     for w in proj.get("doc_warnings", []):
         if "belum dikonfirmasi" not in w.lower():
             score += 10
             reasons.append(w)
 
-    if realized > 0 and total_calc_tax > 0 and abs(selisih) / max(total_calc_tax, 1.0) > 0.10:
+    if realized > 0 and total_tax > 0 and abs(selisih) / max(total_tax, 1.0) > 0.10:
         score += 15
-        reasons.append(f"Selisih realisasi terhadap pajak terhitung melebihi 10% (Rp {selisih:,.0f}).")
+        reasons.append(f"Selisih realisasi terhadap pajak terhitung > 10% (Rp {selisih:,.0f}).")
 
     score = max(0, min(100, score))
     level = "Tinggi" if score >= 70 else ("Sedang" if score >= 40 else "Rendah")
 
     return {
-        "total_calc_tax": total_calc_tax,
+        "total_tax": total_tax,
         "calc_rows": calc_rows,
         "selisih": selisih,
         "capaian_pct": capaian_pct,
@@ -428,59 +475,83 @@ def compute_deterministic_metrics(proj: dict) -> dict:
     }
 
 
+def render_gauge_svg(score: int, level: str) -> str:
+    pct = max(0, min(100, score))
+    color = "#dc2626" if level == "Tinggi" else ("#d97706" if level == "Sedang" else "#059669")
+    return f"""
+    <div style="text-align:center; padding:4px 0;">
+        <div style="font-size:1.6rem; font-weight:800; color:{color};">{score}/100</div>
+        <div style="font-size:0.85rem; font-weight:700; color:#334155; margin-bottom:8px;">Tingkat Risiko: {level}</div>
+        <div style="width:100%; height:10px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+            <div style="width:{pct}%; height:100%; background:{color};"></div>
+        </div>
+    </div>
+    """
+
+
 def ask_ai(api_key: str, proj: dict, metrics: dict, question: str) -> str:
     client = Groq(api_key=api_key)
     period_span = max(1, int(proj.get("end_year", 2024)) - int(proj.get("start_year", 2022)) + 1)
+    tax_detail = ", ".join(
+        f"{r.get('jenis')} ({r.get('golongan_atau_dasar') or 'tanpa golongan/dasar'}, {r.get('tarif', 0)}%)"
+        for r in proj.get("tax_rows", [])
+    ) or "Belum ada"
 
     sys_prompt = f"""Anda adalah **RISKOVA AI**, asisten analitik keuangan, pajak, dan risiko.
 
 ATURAN WAJIB:
-1. Angka perhitungan pajak, selisih, dan skor risiko sudah dihitung oleh sistem Python—gunakan angka tersebut secara konsisten dan jangan mengarang angka baru.
-2. Jika informasi, dokumen, atau aturan spesifik belum tersedia atau belum diisi pengguna, katakan terus terang bahwa data/aturan tersebut belum tersedia—JANGAN mengarang dan jangan menyimpulkan fraud tanpa bukti.
-3. Jelaskan dengan bahasa yang jelas, terstruktur, dan mencantumkan asumsi/keterbatasan data.
+1. Gunakan angka perhitungan dari sistem Python secara konsisten dan jangan mengarang angka baru.
+2. Jika data, dokumen, atau aturan spesifik belum tersedia atau belum diisi oleh pengguna, katakan terus terang bahwa informasi/data tersebut belum tersedia—JANGAN mengarang dan jangan menyimpulkan fraud tanpa bukti.
+3. Cantumkan asumsi atau keterbatasan data bila relevan.
 
-KONTEKS PROJECT:
-- Nama Project: {proj.get("name")}
-- Sektor: {proj.get("sector")} ({proj.get("sub_sector")})
+KONTEKS AKTIF:
+- Project: {proj.get("name")}
+- Sektor: {proj.get("sector")}
 - Nama Daerah / Perusahaan: {proj.get("entity_name") or "Belum diisi"}
 - Periode: {proj.get("start_year")} s.d. {proj.get("end_year")} ({period_span} tahun)
+- Jenis & Tarif Pajak: {tax_detail}
 - Sumber Aturan & Tanggal Berlaku: {proj.get("rule_source") or "Belum diisi"} | {proj.get("rule_effective_date") or "Belum diisi"}
 - DPP / Dasar Pengenaan: Rp {float(proj.get("dpp_amount", 0.0)):,.2f}
-- Pajak Terhitung Sistem: Rp {metrics["total_calc_tax"]:,.2f}
+- Pajak Terhitung Sistem: Rp {metrics["total_tax"]:,.2f}
 - Realisasi Pajak: Rp {float(proj.get("realized_tax", 0.0)):,.2f}
 - Target Pajak: Rp {float(proj.get("target_tax", 0.0)):,.2f}
 - Selisih (Realisasi - Terhitung): Rp {metrics["selisih"]:,.2f}
 - Skor & Tingkat Risiko: {metrics["risk_score"]}/100 ({metrics["risk_level"]})
-- Faktor Risiko: {"; ".join(metrics["risk_reasons"]) or "Tidak ada faktor khusus"}
+- Faktor Risiko: {"; ".join(metrics["risk_reasons"]) or "Tidak ada"}
 - Ringkasan Dokumen:
-{(proj.get("doc_summary") or "Belum ada dokumen terunggah.")[:2200]}
+{(proj.get("doc_summary") or "Belum ada dokumen terunggah.")[:2000]}
 """
 
     history = [
         {"role": m["role"], "content": m["content"]}
-        for m in proj.get("messages", [])[-10:]
+        for m in proj.get("messages", [])[-8:]
         if m.get("role") in ("user", "assistant") and m.get("content")
     ]
 
-    models = ["llama-3.1-8b-instant", "gemma2-9b-it", "llama-3.3-70b-versatile"]
+    candidate_models = [
+        "llama-3.1-8b-instant",
+        "gemma2-9b-it",
+        "llama3-8b-8192",
+        "llama-3.3-70b-versatile",
+    ]
     last_err = None
-    for m_name in models:
+    for m_name in candidate_models:
         try:
             resp = client.chat.completions.create(
                 model=m_name,
                 messages=[{"role": "system", "content": sys_prompt}] + history + [{"role": "user", "content": question}],
                 temperature=0.2,
-                max_tokens=1600,
+                max_tokens=1500,
             )
             return resp.choices[0].message.content or "Tidak ada respons teks."
         except Exception as e:
             last_err = e
             continue
-    raise last_err if last_err else RuntimeError("Gagal memanggil model AI.")
+    raise last_err if last_err else RuntimeError("Semua model tidak dapat diakses.")
 
 
 # ==========================================
-# INISIALISASI PROJECT AKTIF
+# INISIALISASI PROJECT
 # ==========================================
 saved_projects = list_projects()
 if "riskova_active_id" not in st.session_state:
@@ -489,43 +560,38 @@ if "riskova_active_id" not in st.session_state:
     )
 
 proj = load_project(st.session_state.riskova_active_id)
+api_key = get_groq_api_key()
 
 # ==========================================
 # SIDEBAR KIRI: BRANDING, NAVIGASI & PROJECT
 # ==========================================
 with st.sidebar:
-    st.markdown("### 🛡️ RISKOVA AI")
-    st.caption("Risk & Tax Analytics")
+    st.markdown("## 🛡️ RISKOVA AI")
+    st.caption("Risk & Tax Analytics • Analyze • Monitor • Plan")
 
-    api_key = get_groq_api_key()
-    if api_key:
-        st.success("Groq API aktif")
-    else:
-        st.warning("GROQ_API_KEY belum di Secrets")
-
-    menu_items = ["Beranda & Chat AI", "Analisis Pajak & Rasio", "Analisis Risiko & Data"]
-    curr_menu = proj.get("active_menu", "Beranda & Chat AI")
+    curr_menu = proj.get("active_menu", "Beranda")
     chosen_menu = st.radio(
-        "Navigasi",
-        options=menu_items,
-        index=menu_items.index(curr_menu) if curr_menu in menu_items else 0,
+        "Menu",
+        options=SIDEBAR_MENUS,
+        index=SIDEBAR_MENUS.index(curr_menu) if curr_menu in SIDEBAR_MENUS else 0,
     )
     if chosen_menu != proj.get("active_menu"):
         proj["active_menu"] = chosen_menu
         save_project(proj)
 
     st.divider()
-    st.markdown("**Manajemen Project**")
+    st.caption("Project Tersimpan")
     saved_projects = list_projects()
-    proj_map = {p["id"]: f"{p['name']} ({p['updated_at']})" for p in saved_projects}
+    proj_map = {p["id"]: f"{p['name']}" for p in saved_projects}
     if proj["id"] not in proj_map:
-        proj_map[proj["id"]] = f"{proj['name']} ({proj['updated_at']})"
+        proj_map[proj["id"]] = proj["name"]
 
     chosen_id = st.selectbox(
-        "Project Tersimpan",
+        "Pilih Project",
         options=list(proj_map.keys()),
         index=list(proj_map.keys()).index(proj["id"]),
         format_func=lambda k: proj_map[k],
+        label_visibility="collapsed",
     )
     if chosen_id != proj["id"]:
         st.session_state.riskova_active_id = chosen_id
@@ -545,18 +611,28 @@ with st.sidebar:
             st.session_state.riskova_active_id = cid
             st.rerun()
 
+    st.divider()
+    if api_key:
+        st.caption("Status AI: Groq Terhubung")
+    else:
+        st.caption("Status AI: GROQ_API_KEY belum ada")
+
 
 # ==========================================
-# HEADER ATAS
+# TOP BAR TAGLINE
 # ==========================================
+badge_cls = "badge-high" if compute_metrics(proj)["risk_level"] == "Tinggi" else (
+    "badge-warn" if compute_metrics(proj)["risk_level"] == "Sedang" else "badge-soft"
+)
+metrics = compute_metrics(proj)
+
 st.markdown(
     f"""
-    <div class="riskova-header">
-        <div class="riskova-title">RISKOVA AI — {proj.get("name")}</div>
-        <div class="riskova-sub">
-            Data yang tepat, keputusan yang lebih baik • Sektor: <b>{proj.get("sector")}</b> •
-            Entitas: <b>{proj.get("entity_name") or "Belum diisi"}</b> •
-            Periode: <b>{proj.get("start_year")}–{proj.get("end_year")}</b>
+    <div class="top-tagline-bar">
+        <div class="tagline-italic">“Data yang tepat, keputusan yang lebih baik”</div>
+        <div>
+            <span class="badge-soft">{proj.get("sector")}</span>
+            <span class="{badge_cls}" style="margin-left:6px;">Risiko: {metrics["risk_level"]} ({metrics["risk_score"]})</span>
         </div>
     </div>
     """,
@@ -564,47 +640,107 @@ st.markdown(
 )
 
 # ==========================================
-# TATA LETAK 2 KOLOM: KIRI (ANALISIS & CHAT), KANAN (PENGATURAN SEKTOR & DATA)
+# 3 KOLOM: KARTU VISUAL | CHAT AI & TABEL | PENGATURAN & KESIMPULAN
 # ==========================================
-col_main, col_cfg = st.columns([1.45, 1.0], gap="large")
+col_vis, col_chat, col_cfg = st.columns([1.0, 1.35, 1.05], gap="medium")
 
+# --- KOLOM 1: ANALISIS RISIKO & ANALISIS PAJAK ---
+with col_vis:
+    st.markdown('<div class="card-box"><div class="card-hdr">🛡️ Analisis Risiko</div>', unsafe_allow_html=True)
+    st.markdown(render_gauge_svg(metrics["risk_score"], metrics["risk_level"]), unsafe_allow_html=True)
+    if metrics["risk_reasons"]:
+        st.caption("Catatan / Faktor Risiko:")
+        for r_txt in metrics["risk_reasons"]:
+            st.markdown(f"- {r_txt}")
+    else:
+        st.caption("Belum ada catatan risiko tambahan.")
+    st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown('<div class="card-box"><div class="card-hdr">🏛️ Analisis Pajak & Angka</div>', unsafe_allow_html=True)
+    st.markdown(
+        f"""
+        <div class="kpi-mini"><div class="kpi-lbl">Pajak Terhitung</div><div class="kpi-val">Rp {metrics["total_tax"]:,.0f}</div></div>
+        <div class="kpi-mini"><div class="kpi-lbl">Realisasi Pajak</div><div class="kpi-val">Rp {float(proj.get("realized_tax", 0.0)):,.0f}</div></div>
+        <div class="kpi-mini"><div class="kpi-lbl">Selisih (Realisasi - Hitung)</div><div class="kpi-val">Rp {metrics["selisih"]:,.0f}</div></div>
+        """,
+        unsafe_allow_html=True,
+    )
+    if metrics["calc_rows"]:
+        st.dataframe(pd.DataFrame(metrics["calc_rows"]), use_container_width=True, hide_index=True)
+    st.markdown("</div>", unsafe_allow_html=True)
+
+# --- KOLOM 2: CHAT AI, GRAFIK & CATATAN DATA ---
+with col_chat:
+    for w in proj.get("doc_warnings", []):
+        st.info(f"Catatan data: {w}")
+
+    if proj.get("chart_df_records"):
+        st.markdown('<div class="card-box"><div class="card-hdr">📈 Grafik Data Terunggah</div>', unsafe_allow_html=True)
+        c_df = pd.DataFrame(proj["chart_df_records"])
+        st.bar_chart(c_df.set_index("label")["value"], height=180)
+        st.markdown("</div>", unsafe_allow_html=True)
+
+    st.markdown('<div class="card-box"><div class="card-hdr">💬 Chat AI — RISKOVA</div>', unsafe_allow_html=True)
+    for msg in proj.get("messages", []):
+        with st.chat_message(msg.get("role", "assistant")):
+            st.markdown(msg.get("content", ""))
+
+    user_q = st.chat_input("Tanyakan analisis apa saja...")
+    if user_q is not None and user_q.strip():
+        if not api_key:
+            st.error("GROQ_API_KEY belum tersedia di Secrets.")
+        else:
+            proj["messages"].append({"role": "user", "content": user_q.strip()})
+            with st.chat_message("user"):
+                st.markdown(user_q.strip())
+
+            with st.chat_message("assistant"):
+                with st.spinner("Menganalisis..."):
+                    try:
+                        reply = ask_ai(api_key, proj, metrics, user_q.strip())
+                    except Exception as e:
+                        reply = f"Maaf, terjadi kendala saat menghubungi AI: `{e}`"
+                st.markdown(reply)
+
+            proj["messages"].append({"role": "assistant", "content": reply})
+            save_project(proj)
+            st.rerun()
+    st.markdown("</div>", unsafe_allow_html=True)
+
+# --- KOLOM 3: PENGATURAN ANALISIS, UNGGAH FILE & KESIMPULAN ---
 with col_cfg:
-    st.markdown('<div class="riskova-card"><div class="riskova-card-title">⚙️ Pengaturan Analisis & Tarif</div>', unsafe_allow_html=True)
+    st.markdown('<div class="card-box"><div class="card-hdr">⚙️ Pengaturan Analisis</div>', unsafe_allow_html=True)
 
     sector_opts = ["Pemerintah Daerah", "Swasta"]
     curr_sector = proj.get("sector", "Pemerintah Daerah")
     sector = st.selectbox("1. Pilih Sektor", options=sector_opts, index=sector_opts.index(curr_sector))
 
     if sector == "Pemerintah Daerah":
-        sub_opts = ["Keuangan Daerah / Sektor Publik", "PAD & Pajak Daerah", "Realisasi APBD"]
-        ent_label = "2. Nama Daerah (ketik sendiri)"
+        ent_lbl = "2. Nama Daerah (ketik sendiri)"
         ent_ph = "Contoh: Kabupaten Bengkalis"
-        tax_pool_base = DEFAULT_GOV_TAXES
-        col2_title = "Golongan"
+        pool_base = DEFAULT_GOV_TAXES
+        col2_hdr = "Golongan"
         rule_ph = "Contoh: Perda No. ... / UU HKPD"
     else:
-        sub_opts = ["Manufaktur & Industri", "Jasa & Perdagangan", "Korporasi Umum"]
-        ent_label = "2. Nama Perusahaan (ketik sendiri)"
+        ent_lbl = "2. Nama Perusahaan (ketik sendiri)"
         ent_ph = "Contoh: PT Maju Jaya"
-        tax_pool_base = DEFAULT_PRIVATE_TAXES
-        col2_title = "Dasar Pengenaan"
+        pool_base = DEFAULT_PRIVATE_TAXES
+        col2_hdr = "Dasar Pengenaan"
         rule_ph = "Contoh: UU HPP / PP / PMK"
 
-    curr_sub = proj.get("sub_sector", sub_opts[0])
-    sub_sector = st.selectbox("Sub-Sektor", options=sub_opts, index=sub_opts.index(curr_sub) if curr_sub in sub_opts else 0)
-    entity_name = st.text_input(ent_label, value=proj.get("entity_name", ""), placeholder=ent_ph)
+    entity_name = st.text_input(ent_lbl, value=proj.get("entity_name", ""), placeholder=ent_ph)
 
-    all_taxes = list(dict.fromkeys(tax_pool_base + proj.get("custom_tax_pool", []) + proj.get("selected_taxes", [])))
+    all_taxes = list(dict.fromkeys(pool_base + proj.get("custom_tax_pool", []) + proj.get("selected_taxes", [])))
     selected_taxes = st.multiselect(
-        "3. Jenis Pajak (pilih/hapus)",
+        "3. Jenis Pajak",
         options=all_taxes,
         default=[t for t in proj.get("selected_taxes", []) if t in all_taxes],
     )
 
-    c_add1, c_add2 = st.columns([2, 1])
-    new_tax = c_add1.text_input("Tambah jenis pajak", placeholder="Ketik nama pajak", label_visibility="collapsed")
-    if c_add2.button("Tambah", use_container_width=True) and new_tax.strip():
-        t_clean = new_tax.strip()
+    add_c1, add_c2 = st.columns([2, 1])
+    new_tax_txt = add_c1.text_input("Tambah pajak", placeholder="Ketik pajak baru", label_visibility="collapsed")
+    if add_c2.button("Tambah", use_container_width=True) and new_tax_txt.strip():
+        t_clean = new_tax_txt.strip()
         if t_clean not in proj["custom_tax_pool"]:
             proj["custom_tax_pool"].append(t_clean)
         if t_clean not in selected_taxes:
@@ -613,33 +749,33 @@ with col_cfg:
         save_project(proj)
         st.rerun()
 
-    cy1, cy2 = st.columns(2)
-    start_year = cy1.number_input("4. Tahun Awal", min_value=2000, max_value=2035, value=int(proj.get("start_year", 2022)), step=1)
-    end_year = cy2.number_input("Tahun Akhir", min_value=2000, max_value=2035, value=int(proj.get("end_year", 2024)), step=1)
+    y_c1, y_c2 = st.columns(2)
+    start_year = y_c1.number_input("4. Tahun Awal", min_value=2000, max_value=2035, value=int(proj.get("start_year", 2022)), step=1)
+    end_year = y_c2.number_input("Tahun Akhir", min_value=2000, max_value=2035, value=int(proj.get("end_year", 2024)), step=1)
     if end_year < start_year:
         st.warning("Tahun akhir tidak boleh lebih kecil dari tahun awal.")
 
     existing_map = {r.get("jenis"): r for r in proj.get("tax_rows", [])}
-    rows_for_editor = []
+    rows_editor = []
     for t_name in (selected_taxes or ["Pajak Umum"]):
         old = existing_map.get(t_name, {})
-        rows_for_editor.append({
+        rows_editor.append({
             "jenis": t_name,
             "golongan_atau_dasar": old.get("golongan_atau_dasar", ""),
             "tarif": float(old.get("tarif", 0.0)),
         })
 
-    st.caption("5. Tarif & golongan/dasar (diisi sesuai aturan):")
-    edited_tax_df = st.data_editor(
-        pd.DataFrame(rows_for_editor),
+    st.caption("5. Tarif & golongan/dasar (diisi dari aturan):")
+    edited_df = st.data_editor(
+        pd.DataFrame(rows_editor),
         column_config={
-            "jenis": st.column_config.TextColumn("Jenis Pajak", disabled=True),
-            "golongan_atau_dasar": st.column_config.TextColumn(col2_title),
+            "jenis": st.column_config.TextColumn("Pajak", disabled=True),
+            "golongan_atau_dasar": st.column_config.TextColumn(col2_hdr),
             "tarif": st.column_config.NumberColumn("Tarif (%)", min_value=0.0, max_value=100.0, step=0.25),
         },
         use_container_width=True,
         hide_index=True,
-        key="cfg_tax_editor",
+        key="main_tax_editor",
     )
 
     rule_source = st.text_input("Sumber Aturan / Perda", value=proj.get("rule_source", ""), placeholder=rule_ph)
@@ -649,14 +785,13 @@ with col_cfg:
     realized_tax = st.number_input("Realisasi Pajak (Rp)", min_value=0.0, value=float(proj.get("realized_tax", 0.0)), step=100000.0)
     target_tax = st.number_input("Target Pajak / Anggaran (Rp)", min_value=0.0, value=float(proj.get("target_tax", 0.0)), step=100000.0)
 
-    if st.button("Simpan & Terapkan Pengaturan", use_container_width=True, type="primary"):
+    if st.button("Analisis / Simpan", use_container_width=True, type="primary"):
         proj["sector"] = sector
-        proj["sub_sector"] = sub_sector
         proj["entity_name"] = entity_name
         proj["selected_taxes"] = selected_taxes
         proj["start_year"] = int(start_year)
         proj["end_year"] = int(end_year)
-        proj["tax_rows"] = edited_tax_df.to_dict(orient="records")
+        proj["tax_rows"] = edited_df.to_dict(orient="records")
         proj["rule_source"] = rule_source
         proj["rule_effective_date"] = rule_effective_date
         proj["dpp_amount"] = float(dpp_amount)
@@ -666,10 +801,8 @@ with col_cfg:
         st.success("Pengaturan tersimpan.")
         st.rerun()
 
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="riskova-card"><div class="riskova-card-title">📁 Unggah Data (Excel / CSV / Word / PDF)</div>', unsafe_allow_html=True)
-    up_file = st.file_uploader("Pilih file data", type=["xlsx", "xls", "csv", "docx", "pdf"], key="cfg_file_uploader")
+    st.divider()
+    up_file = st.file_uploader("Unggah Excel / CSV / Word / PDF", type=["xlsx", "xls", "csv", "docx", "pdf"], key="main_uploader")
     if up_file is not None and up_file.name != proj.get("doc_name"):
         parsed = parse_uploaded_file(up_file, int(start_year), int(end_year))
         proj["doc_name"] = parsed["name"]
@@ -684,68 +817,22 @@ with col_cfg:
         st.rerun()
 
     if proj.get("doc_name"):
-        st.caption(f"File aktif: **{proj['doc_name']}**")
+        st.caption(f"File: **{proj['doc_name']}**")
         if proj.get("doc_ext") in [".docx", ".pdf"] and not proj.get("doc_confirmed", False):
-            st.warning("Angka dari Word/PDF belum dikonfirmasi. Harap periksa dan konfirmasi sebelum dipakai menghitung.")
+            st.warning("Angka dari Word/PDF belum dikonfirmasi.")
             if st.button("Konfirmasi Angka Dokumen", use_container_width=True):
                 proj["doc_confirmed"] = True
                 save_project(proj)
                 st.rerun()
+
     st.markdown("</div>", unsafe_allow_html=True)
 
-
-metrics = compute_deterministic_metrics(proj)
-
-with col_main:
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Pajak Terhitung", f"Rp {metrics['total_calc_tax']:,.0f}")
-    m2.metric("Realisasi Pajak", f"Rp {float(proj.get('realized_tax', 0.0)):,.0f}")
-    m3.metric("Selisih", f"Rp {metrics['selisih']:,.0f}")
-    m4.metric("Tingkat Risiko", f"{metrics['risk_level']} ({metrics['risk_score']}/100)")
-
-    for w in proj.get("doc_warnings", []):
-        st.info(f"Catatan data: {w}")
-
-    st.markdown('<div class="riskova-card"><div class="riskova-card-title">📌 Ringkasan Perhitungan & Risiko</div>', unsafe_allow_html=True)
-    if metrics["calc_rows"]:
-        st.dataframe(pd.DataFrame(metrics["calc_rows"]), use_container_width=True, hide_index=True)
-
-    if metrics["risk_reasons"]:
-        st.markdown("**Faktor Risiko / Catatan Validasi:**")
-        for r_item in metrics["risk_reasons"]:
-            st.write(f"- {r_item}")
-    else:
-        st.caption("Belum ada catatan risiko tambahan.")
-
-    if proj.get("chart_df_records"):
-        st.markdown("**Grafik Data Terunggah:**")
-        c_df = pd.DataFrame(proj["chart_df_records"])
-        st.bar_chart(c_df.set_index("label")["value"], height=200)
-    st.markdown("</div>", unsafe_allow_html=True)
-
-    st.markdown('<div class="riskova-card"><div class="riskova-card-title">💬 Chat AI RISKOVA</div>', unsafe_allow_html=True)
-    for msg in proj.get("messages", []):
-        with st.chat_message(msg.get("role", "assistant")):
-            st.markdown(msg.get("content", ""))
-
-    user_q = st.chat_input("Tanyakan analisis pajak, risiko, rasio, atau data yang sudah diunggah...")
-    if user_q is not None and user_q.strip():
-        if not api_key:
-            st.error("GROQ_API_KEY belum tersedia di Secrets.")
-        else:
-            proj["messages"].append({"role": "user", "content": user_q.strip()})
-            with st.chat_message("user"):
-                st.markdown(user_q.strip())
-
-            with st.chat_message("assistant"):
-                with st.spinner("Menganalisis berdasarkan data & aturan yang tersedia..."):
-                    try:
-                        reply = ask_ai(api_key, proj, metrics, user_q.strip())
-                    except Exception as e:
-                        reply = f"Maaf, terjadi kendala saat menghubungi AI: `{e}`"
-                st.markdown(reply)
-
-            proj["messages"].append({"role": "assistant", "content": reply})
-            save_project(proj)
-            st.rerun()
+    st.markdown('<div class="card-box"><div class="card-hdr">✅ Kesimpulan Umum</div>', unsafe_allow_html=True)
+    ent_txt = proj.get("entity_name") or "Entitas belum diisi"
+    st.write(
+        f"**{ent_txt}** ({proj.get('sector')}, periode {proj.get('start_year')}–{proj.get('end_year')}) "
+        f"saat ini memiliki tingkat risiko **{metrics['risk_level']} ({metrics['risk_score']}/100)** "
+        f"dengan pajak terhitung sistem sebesar **Rp {metrics['total_tax']:,.0f}**."
+    )
+    st.caption("Catatan: Hasil analisis bersifat alat bantu; data/aturan yang belum tersedia tidak dikarang oleh AI.")
     st.markdown("</div>", unsafe_allow_html=True)
