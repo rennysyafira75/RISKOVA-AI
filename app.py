@@ -107,7 +107,7 @@ KOLOM_PAJAK_OPSIONAL = ["WP_Terdaftar", "WP_Patuh"]
 KOLOM_TARIF = ["Jenis_Pajak", "Golongan", "Tarif_Persen", "Batas_Maks_Persen",
                "Sumber_Aturan", "Berlaku_Mulai"]
 KATEGORI_RISIKO = ["Keuangan", "Kepatuhan", "Operasional", "Indikasi Fraud"]
-MODEL_GROQ = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b"]
+MODEL_GROQ = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 CATATAN_AI = ("Hasil ini adalah alat bantu, bukan pengganti audit, konsultasi pajak, "
               "atau penilaian profesional.")
 
@@ -222,6 +222,7 @@ if "siap" not in ss:
     ss.batas = {"Sedang": 40, "Tinggi": 75, "Kritis": 90}
     ss.api_key = ""
     ss.model = MODEL_GROQ[0]
+    ss.portal = False
     ss.dokumen = ""
     ss.pajak_tambahan = {s: [] for s in SEKTOR}
 
@@ -244,14 +245,87 @@ def rapikan(df):
     return df.dropna(how="all")
 
 
-def baca_unggahan(berkas_list):
-    """Excel/CSV -> tabel. Word/PDF -> teks saja (tidak dihitung otomatis)."""
+# File "data_apbd.xls" dari Portal APBD DJPK (djpk.kemenkeu.go.id/portal/data/apbd)
+# sebenarnya berformat XML (bukan Excel biasa), berisi kolom Akun / Anggaran / Realisasi
+# untuk SATU tahun, dan tidak memuat tahunnya. Tahun dipilih pengguna di panel kanan.
+def baca_portal_apbd(isi):
+    """bytes -> {akun: (anggaran, realisasi)} atau None bila bukan file Portal APBD."""
+    import xml.etree.ElementTree as ET
+    awal = isi[:600].lstrip(b"\xef\xbb\xbf \r\n\t")
+    if not awal.startswith(b"<") or b"Workbook" not in awal:
+        return None
+    try:
+        akar = ET.fromstring(isi)
+    except Exception:
+        return None
+    baris = []
+    for row in akar.iter("{urn:schemas-microsoft-com:office:spreadsheet}Row"):
+        baris.append([(d.text or "").strip()
+                      for d in row.iter("{urn:schemas-microsoft-com:office:spreadsheet}Data")])
+    if not baris or [c.lower() for c in baris[0][:3]] != ["akun", "anggaran", "realisasi"]:
+        return None
+    akun = {}
+    for b in baris[1:]:
+        if len(b) < 3:
+            continue
+        try:
+            nilai = (float(b[1]), float(b[2]))
+        except ValueError:
+            continue
+        akun.setdefault(b[0].lower(), nilai)      # akun yang tertulis dua kali: pakai yang pertama
+    return akun or None
+
+
+def apbd_ke_tabel(akun, tahun):
+    """Akun Portal APBD -> satu baris data keuangan + satu baris pajak (total Pajak Daerah)."""
+    def a(nm, i):
+        v = akun.get(nm.lower())
+        return v[i] if v else np.nan
+
+    def jumlah(daftar, i):
+        v = [a(n, i) for n in daftar]
+        v = [x for x in v if ada(x)]
+        return sum(v) if v else np.nan
+
+    keu = {
+        "Tahun": int(tahun),
+        "PAD_Target": a("PAD", 0), "PAD_Realisasi": a("PAD", 1),
+        "Pendapatan_Transfer": jumlah(["Pendapatan Transfer Pemerintah Pusat",
+                                       "Pendapatan Transfer Antar Daerah"], 1),
+        "Total_Pendapatan": a("Pendapatan Daerah", 1),
+        "Belanja_Anggaran": a("Belanja Daerah", 0), "Belanja_Realisasi": a("Belanja Daerah", 1),
+        "Belanja_Operasi": jumlah(["Belanja Pegawai", "Belanja Barang dan Jasa", "Belanja Bunga",
+                                   "Belanja Subsidi", "Belanja Hibah", "Belanja Bantuan Sosial"], 1),
+        "Belanja_Modal": a("Belanja Modal", 1),
+    }
+    pajak = {"Tahun": int(tahun), "Jenis_Pajak": "Pajak Daerah", "Golongan": "",
+             "Dasar_Pengenaan": np.nan, "Target": a("Pajak Daerah", 0), "Realisasi": a("Pajak Daerah", 1)}
+    return keu, pajak
+
+
+def baca_unggahan(berkas_list, tahun_portal=None):
+    """Excel/CSV -> tabel. File Portal APBD -> satu tahun per file. Word/PDF -> teks saja."""
     keu = pajak = None
     teks, pesan = [], []
+    tahun_portal = tahun_portal or {}
+    brs_keu, brs_pajak = [], []
     for f in berkas_list:
         nama = f.name.lower()
         try:
             if nama.endswith((".xlsx", ".xls")):
+                akun = baca_portal_apbd(f.getvalue())
+                if akun is not None:
+                    th = tahun_portal.get(f.name)
+                    if th is None:
+                        pesan.append(f"{f.name}: pilih tahunnya dulu di bawah kotak unggah.")
+                        continue
+                    if any(b["Tahun"] == int(th) for b in brs_keu):
+                        pesan.append(f"{f.name}: tahun {th} sudah dipakai file lain, file ini dilewati.")
+                        continue
+                    k, p = apbd_ke_tabel(akun, th)
+                    brs_keu.append(k)
+                    brs_pajak.append(p)
+                    continue
                 for nm, df in pd.read_excel(f, sheet_name=None).items():
                     df = rapikan(df)
                     if "Jenis_Pajak" in df.columns:
@@ -276,6 +350,9 @@ def baca_unggahan(berkas_list):
                 pesan.append(f"{f.name}: format belum didukung.")
         except Exception as e:
             pesan.append(f"{f.name}: gagal dibaca ({e}).")
+    if brs_keu:
+        keu = pd.DataFrame(brs_keu).sort_values("Tahun").reset_index(drop=True)
+        pajak = pd.DataFrame(brs_pajak).sort_values("Tahun").reset_index(drop=True)
     return keu, pajak, "\n\n".join(teks), pesan
 
 
@@ -913,13 +990,28 @@ with kanan:
         berkas = st.file_uploader("Unggah data", type=["xlsx", "xls", "csv", "docx", "pdf"],
                                   accept_multiple_files=True, key="berkas",
                                   help="Excel/CSV dibaca langsung. Word/PDF hanya dibaca teksnya.")
+        tahun_portal = {}
+        _portal = [f for f in (berkas or []) if f.name.lower().endswith((".xls", ".xlsx"))
+                   and baca_portal_apbd(f.getvalue()) is not None]
+        if _portal:
+            st.caption("File dari **Portal APBD** tidak memuat tahun. Pilih tahun untuk tiap file:")
+            for i, f in enumerate(_portal):
+                tahun_portal[f.name] = st.number_input(
+                    f.name, 2000, tahun_ini + 5, min(int(th_awal) + i, tahun_ini + 5),
+                    key=f"th_portal_{f.name}")
+            if len(set(tahun_portal.values())) < len(_portal):
+                st.error("Ada file dengan tahun yang sama. Tiap file harus beda tahun.")
         st.caption("5. Tarif & golongan diisi di menu **Analisis Pajak**.")
         if st.button("Analisis", width="stretch", key="btn_analisis"):
             if not periode_ok:
                 st.toast("Perbaiki periode terlebih dahulu.")
             else:
                 if berkas:
-                    k_baru, p_baru, teks, pesan = baca_unggahan(berkas)
+                    k_baru, p_baru, teks, pesan = baca_unggahan(berkas, tahun_portal)
+                    ss.portal = bool(_portal) and k_baru is not None
+                    if ss.portal:
+                        pesan.append("Data Portal APBD terbaca. Portal hanya memuat **total Pajak Daerah** "
+                                     "(tanpa rincian per jenis pajak dan tanpa dasar pengenaan).")
                     if k_baru is not None:
                         ss.keu, ss.data_contoh = k_baru, False
                         if p_baru is None:
@@ -963,6 +1055,8 @@ def analisis():
     pajak["Tahun"] = pajak["Tahun"].astype(int)
     pajak["Golongan"] = pajak["Golongan"].fillna("").astype(str)
     pilih = [p.strip().lower() for p in daftar_pajak]
+    if ss.portal and "pajak daerah" not in pilih:   # data Portal APBD hanya punya total Pajak Daerah
+        pilih.append("pajak daerah")
     pajak = pajak[(pajak["Tahun"] >= th_awal) & (pajak["Tahun"] <= th_akhir)
                   & pajak["Jenis_Pajak"].astype(str).str.strip().str.lower().isin(pilih)].reset_index(drop=True)
 
