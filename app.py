@@ -274,6 +274,38 @@ def format_nilai_indikator(nama_ind, val):
     return rp(val)
 
 
+def format_tabel_titik(df):
+    """Ubah kolom angka jadi teks bertitik (1.234.567) agar mudah dibaca."""
+    out = df.copy()
+    for c in out.columns:
+        s = out[c]
+        if not pd.api.types.is_numeric_dtype(s) or pd.api.types.is_bool_dtype(s):
+            continue
+        if "tahun" in str(c).lower() or str(c).lower() in ("year", "no", "id"):
+            out[c] = s.apply(lambda v: str(int(v)) if ada(v) else "–")
+            continue
+        bulat = s.dropna().apply(lambda v: float(v).is_integer()).all()
+        out[c] = s.apply(lambda v: angka(v, 0 if bulat else 2))
+    # Nama kolom tahun (angka) jadi teks
+    out.columns = [str(c) for c in out.columns]
+    return out
+
+
+_st_dataframe_asli = st.dataframe
+
+
+def _dataframe_bertitik(data=None, *args, **kwargs):
+    if isinstance(data, pd.DataFrame) and "column_config" not in kwargs:
+        try:
+            data = format_tabel_titik(data)
+        except Exception:
+            pass
+    return _st_dataframe_asli(data, *args, **kwargs)
+
+
+st.dataframe = _dataframe_bertitik
+
+
 def bagi(a, b):
     try:
         if not ada(a) or not ada(b) or float(b) == 0:
@@ -2779,7 +2811,31 @@ with st.sidebar:
 
     menu = st.radio("Menu", MENU, label_visibility="collapsed", key="menu")
 
-    st.markdown("<div class='rk-side-sec'>Riwayat Chat Terbaru</div>", unsafe_allow_html=True)
+    # ---- Project (sebelum Riwayat Chat) ----
+    st.markdown("<div class='rk-side-sec'>Project</div>", unsafe_allow_html=True)
+    with st.expander("➕ Tambah Project"):
+        np_nama = st.text_input("Nama project", key="side_np_nama", placeholder="Contoh: Analisis Riau 2024")
+        np_kat = st.selectbox("Kategori", KATEGORI_PROJECT, key="side_np_kat")
+        if st.button("Simpan Project", key="side_np_btn", width="stretch"):
+            if np_nama.strip():
+                pid_baru = create_project(np_nama.strip(), "", np_kat, ss.sektor_aktif)
+                load_project_into_session(pid_baru)
+                st.toast("Project baru dibuat dan diaktifkan.")
+                st.rerun()
+            else:
+                st.warning("Isi nama project dulu.")
+    for p in list_projects()[:5]:
+        aktif = p["id"] == ss.active_project_id
+        lbl = f"{'✅' if aktif else '📁'} {p['name'][:24]}{'...' if len(p['name']) > 24 else ''}"
+        if st.button(lbl, key=f"side_pj_{p['id']}", width="stretch", disabled=aktif):
+            load_project_into_session(p["id"])
+            ss.active_chat_id = None
+            ss.chat = []
+            st.rerun()
+
+    # ---- Riwayat Chat (paling bawah) ----
+
+    st.markdown("<div class='rk-side-sec'>Riwayat Chat</div>", unsafe_allow_html=True)
     side_q = st.text_input("Cari chat", placeholder="Cari riwayat...", label_visibility="collapsed", key="side_chat_q")
     if st.button("➕ Chat Baru", width="stretch", key="side_new_chat"):
         ss.active_chat_id = None
@@ -2950,6 +3006,59 @@ else:
     daftar_pajak = ss.daftar_pajak_saved or PAJAK_AWAL[sektor]
     th_awal = ss.th_awal_val
     th_akhir = ss.th_akhir_val
+
+# ---------- PANEL KANAN: BANDINGKAN CEPAT (sederhana) ----------
+if kanan is not None:
+    with kanan:
+        with kartu("bandingcepat", "Bandingkan Cepat", "Pilih beberapa daerah/perusahaan dan tahun"):
+            bc_jenis = st.radio("Bandingkan", ["Daerah", "Perusahaan"], horizontal=True, key="bc_jenis")
+            bc_type = "daerah" if bc_jenis == "Daerah" else "perusahaan"
+            bc_df = build_comparison_dataframe(ss.active_project_id, bc_type)
+            if bc_df.empty:
+                st.caption(f"Belum ada data {bc_jenis.lower()} di project ini. "
+                           f"Tambahkan di menu **Perbandingan {bc_jenis}**, atau coba data contoh.")
+                if st.button("Pakai data contoh", key="bc_contoh", width="stretch"):
+                    load_sample_comparison(ss.active_project_id, bc_type)
+                    st.rerun()
+            else:
+                bc_nama_all = list(dict.fromkeys(bc_df["Entitas"]))
+                bc_th_all = sorted(int(t) for t in bc_df["Tahun"].unique())
+                bc_nama = st.multiselect(f"Pilih {bc_jenis.lower()}", bc_nama_all,
+                                         default=bc_nama_all[:3], key=f"bc_nama_{bc_type}")
+                bc_th = st.multiselect("Pilih tahun", bc_th_all, default=bc_th_all, key=f"bc_th_{bc_type}")
+                daftar_ind = INDIKATOR_DAERAH if bc_type == "daerah" else INDIKATOR_PERUSAHAAN
+                bc_opsi = [i for i in daftar_ind if i in bc_df.columns and bc_df[i].notna().any()]
+                if not bc_nama or not bc_th or not bc_opsi:
+                    st.caption("Pilih minimal satu nama dan satu tahun.")
+                else:
+                    bc_ind = st.selectbox("Yang dibandingkan", bc_opsi, key=f"bc_ind_{bc_type}")
+                    sub = bc_df[bc_df["Entitas"].isin(bc_nama) & bc_df["Tahun"].isin(bc_th)]
+                    tabel = sub.pivot_table(index="Entitas", columns="Tahun", values=bc_ind, aggfunc="last")
+                    tabel = tabel.reindex(index=[n for n in bc_nama if n in tabel.index])
+                    tabel = tabel[[t for t in sorted(bc_th) if t in tabel.columns]]
+                    if tabel.empty:
+                        st.caption("Data untuk pilihan ini belum ada.")
+                    else:
+                        tampil = tabel.apply(lambda col: col.map(lambda v: format_nilai_indikator(bc_ind, v)))
+                        tampil.columns = [str(c) for c in tampil.columns]
+                        st.dataframe(tampil.reset_index(), hide_index=True, width="stretch")
+                        rupiah_ind = bc_ind not in INDIKATOR_RASIO_ONLY
+                        fig = go.Figure()
+                        for i, th in enumerate(tabel.columns):
+                            nilai = tabel[th] / 1e9 if rupiah_ind else tabel[th]
+                            fig.add_bar(x=list(tabel.index), y=list(nilai), name=str(th),
+                                        marker_color=PALET_GRAFIK[i % len(PALET_GRAFIK)])
+                        tata(fig, 250)
+                        fig.update_layout(barmode="group")
+                        if rupiah_ind:
+                            fig.update_yaxes(title_text="Rp miliar", tickformat=",.0f")
+                        gambar(fig, f"bc_chart_{bc_type}")
+                        th_akhir_bc = tabel.columns[-1]
+                        kol = tabel[th_akhir_bc].dropna()
+                        if not kol.empty:
+                            st.caption(f"Tahun {th_akhir_bc}: tertinggi **{kol.idxmax()}** "
+                                       f"({format_nilai_indikator(bc_ind, kol.max())}), terendah "
+                                       f"**{kol.idxmin()}** ({format_nilai_indikator(bc_ind, kol.min())}).")
 
 # Samakan tabel tarif dengan jenis pajak yang dipilih
 _punya = set(ss.tarif["Jenis_Pajak"].astype(str).str.strip().str.lower())
