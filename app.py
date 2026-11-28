@@ -137,8 +137,7 @@ MENU = [
     "Analisis Risiko",
     "Analisis Pajak",
     "Analisis Keuangan",
-    "Perbandingan Daerah",
-    "Perbandingan Perusahaan",
+    "Perbandingan",
     "Data & Grafik",
     "Laporan",
     "Pengaturan",
@@ -2871,8 +2870,7 @@ page = "Riwayat Chat" if ss.get("lihat_riwayat") else menu
 #                   PENGATURAN PANEL KANAN & HITUNG
 # ==============================================================
 WIDE_PAGES = {
-    "Projects", "Riwayat Chat", "Perbandingan Daerah",
-    "Perbandingan Perusahaan", "Laporan",
+    "Projects", "Riwayat Chat", "Perbandingan", "Laporan",
 }
 is_wide = page in WIDE_PAGES
 
@@ -3025,7 +3023,7 @@ if kanan is not None:
             bc_df = build_comparison_dataframe(ss.active_project_id, bc_type)
             if bc_df.empty:
                 st.caption(f"Belum ada data {bc_jenis.lower()} di project ini. "
-                           f"Tambahkan di menu **Perbandingan {bc_jenis}**, atau coba data contoh.")
+                           f"Tambahkan di menu **Perbandingan**, atau coba data contoh.")
                 if st.button("Pakai data contoh", key="bc_contoh", width="stretch"):
                     load_sample_comparison(ss.active_project_id, bc_type)
                     st.rerun()
@@ -3592,17 +3590,17 @@ def hal_projects():
             with t2:
                 ents = list_entities(act_p["id"])
                 if not ents:
-                    st.info("Belum ada entitas perbandingan di project ini. Tambahkan lewat menu **Perbandingan Daerah** atau **Perbandingan Perusahaan**.")
+                    st.info("Belum ada entitas perbandingan di project ini. Tambahkan lewat menu **Perbandingan**.")
                 else:
                     for e in ents:
                         yrs = list_entity_years(e["id"])
                         st.markdown(f"- **{e['name']}** ({e['entity_type'].title()}) — Tahun: {', '.join(str(y['year']) for y in yrs) or 'belum ada'}")
                 nav1, nav2 = st.columns(2)
                 if nav1.button("Buka Perbandingan Daerah", key="ws_go_daerah", width="stretch"):
-                    ss.nav_target = "Perbandingan Daerah"
+                    ss.cmp_jenis = "Daerah"; ss.nav_target = "Perbandingan"
                     st.rerun()
                 if nav2.button("Buka Perbandingan Perusahaan", key="ws_go_perush", width="stretch"):
-                    ss.nav_target = "Perbandingan Perusahaan"
+                    ss.cmp_jenis = "Perusahaan"; ss.nav_target = "Perbandingan"
                     st.rerun()
 
             with t3:
@@ -4216,6 +4214,163 @@ def render_comparison_page(entity_type):
         st.dataframe(disp, hide_index=True, width="stretch")
 
 
+def nilai_titik(nama_ind, v):
+    """Angka lengkap dengan titik ribuan, mis. Rp1.250.000.000."""
+    if not ada(v):
+        return "–"
+    if "(%)" in nama_ind:
+        return pct(v, 2)
+    if "(x)" in nama_ind:
+        return f"{angka(v, 2)}x"
+    if "(Skor)" in nama_ind:
+        return angka(v, 1)
+    return "Rp" + angka(v, 0)
+
+
+def baca_angka(teks):
+    """Ubah '1.250.000,5' atau 'Rp 1.250.000' menjadi float."""
+    if teks is None:
+        return np.nan
+    if isinstance(teks, (int, float, np.number)):
+        return float(teks)
+    t = str(teks).replace("Rp", "").replace(" ", "").replace(".", "").replace(",", ".")
+    try:
+        return float(t) if t not in ("", "–", "-") else np.nan
+    except ValueError:
+        return np.nan
+
+
+def nama_ind(k):
+    return str(k).replace("_", " ")
+
+
+def hal_perbandingan():
+    jenis = st.segmented_control(
+        "Mau membandingkan apa?", ["Daerah", "Perusahaan"],
+        default=ss.get("cmp_jenis", "Daerah" if pemda else "Perusahaan"), key="cmp_jenis",
+    ) or "Daerah"
+    etype = "daerah" if jenis == "Daerah" else "perusahaan"
+    lbl = jenis
+    indikator_baku = INDIKATOR_DAERAH if etype == "daerah" else INDIKATOR_PERUSAHAAN
+
+    t_banding, t_isi = st.tabs(["📊 Bandingkan", f"✏️ Isi Data {lbl}"])
+
+    # ---------------- ISI DATA ----------------
+    with t_isi:
+        c1, c2 = st.columns([3, 1.3], vertical_alignment="bottom")
+        nm = c1.text_input(f"Tambah {lbl.lower()} baru", key=f"pb_new_{etype}",
+                           placeholder="Contoh: Kabupaten Bengkalis" if etype == "daerah" else "Contoh: PT Nusantara")
+        if c2.button(f"➕ Tambah", key=f"pb_add_{etype}", width="stretch"):
+            if nm.strip():
+                create_entity(ss.active_project_id, etype, nm.strip())
+                st.toast(f"{lbl} '{nm.strip()}' ditambahkan.")
+                st.rerun()
+            else:
+                st.warning(f"Isi nama {lbl.lower()} dulu.")
+
+        ents = list_entities(ss.active_project_id, etype)
+        if not ents:
+            st.info(f"Belum ada {lbl.lower()}. Tambahkan di atas, atau pakai data contoh.")
+            if st.button("📥 Pakai data contoh", key=f"pb_sample_{etype}"):
+                load_sample_comparison(ss.active_project_id, etype)
+                st.rerun()
+        else:
+            e_map = {e["id"]: e["name"] for e in ents}
+            k1, k2 = st.columns(2)
+            eid = k1.selectbox(f"Pilih {lbl.lower()}", list(e_map), format_func=lambda x: e_map[x], key=f"pb_ent_{etype}")
+            yrs = list_entity_years(eid)
+            yr_list = sorted(int(y["year"]) for y in yrs)
+            th = k2.number_input("Tahun", 2000, 2035, max(yr_list) if yr_list else int(th_akhir), key=f"pb_th_{etype}")
+            cur = next((y for y in yrs if int(y["year"]) == int(th)), {})
+            pay = cur.get("payload", {}) or {}
+            keys = list(dict.fromkeys(
+                [c for c in indikator_baku if c not in INDIKATOR_RASIO_ONLY]
+                + [k for k in pay if k not in INDIKATOR_RASIO_ONLY]
+            ))
+            df_ed = pd.DataFrame([
+                {"Indikator": k, "Nilai": angka(pay[k], 0) if k in pay and ada(pay[k]) else ""}
+                for k in keys
+            ])
+            st.caption("Ketik angka biasa, boleh pakai titik. Contoh: 1.250.000.000")
+            ed = st.data_editor(
+                df_ed, hide_index=True, width="stretch", num_rows="dynamic",
+                key=f"pb_ed_{etype}_{eid}_{th}",
+                column_config={
+                    "Indikator": st.column_config.TextColumn("Indikator"),
+                    "Nilai": st.column_config.TextColumn("Nilai (Rp)"),
+                },
+            )
+            b1, b2, b3 = st.columns(3)
+            if b1.button("💾 Simpan", key=f"pb_save_{etype}", width="stretch", type="primary"):
+                new_pay = {}
+                for _, row in ed.iterrows():
+                    k = str(row.get("Indikator") or "").strip()
+                    v = baca_angka(row.get("Nilai"))
+                    if k and ada(v):
+                        new_pay[k] = v
+                upsert_entity_year(
+                    ss.active_project_id, eid, int(th),
+                    "APBD / Keuangan Daerah" if etype == "daerah" else "Laporan Keuangan Perusahaan",
+                    "Input Manual", "manual", new_pay, "",
+                )
+                st.toast(f"Data {e_map[eid]} tahun {int(th)} disimpan.")
+                st.rerun()
+            if cur and b2.button(f"🗑️ Hapus tahun {int(th)}", key=f"pb_dely_{etype}", width="stretch"):
+                delete_entity_year(eid, int(th))
+                st.rerun()
+            if b3.button(f"🗑️ Hapus {lbl.lower()} ini", key=f"pb_dele_{etype}", width="stretch"):
+                delete_entity(eid)
+                st.rerun()
+            if yr_list:
+                st.caption("Tahun yang sudah ada: " + ", ".join(str(y) for y in yr_list))
+
+    # ---------------- BANDINGKAN ----------------
+    with t_banding:
+        df_all = build_comparison_dataframe(ss.active_project_id, etype)
+        if df_all.empty:
+            st.info(f"Belum ada data {lbl.lower()}. Isi di tab **Isi Data {lbl}**, atau pakai data contoh.")
+            if st.button("📥 Pakai data contoh", key=f"pb_sample2_{etype}"):
+                load_sample_comparison(ss.active_project_id, etype)
+                st.rerun()
+            return
+        meta = {"Entitas", "Tahun", "Jenis_Data", "Sumber_Dokumen", "Tipe_Sumber", "Tanggal_Upload"}
+        inds = [c for c in indikator_baku if c in df_all.columns and df_all[c].notna().any()]
+        inds += [c for c in df_all.columns if c not in meta and c not in inds and df_all[c].notna().any()]
+        all_e = sorted(df_all["Entitas"].unique().tolist())
+        all_y = sorted(int(y) for y in df_all["Tahun"].unique())
+
+        f1, f2, f3 = st.columns([1.5, 1.2, 1.3])
+        sel_e = f1.multiselect(lbl, all_e, default=all_e[:4], key=f"pb_se_{etype}")
+        sel_y = f2.multiselect("Tahun", all_y, default=all_y[-3:], key=f"pb_sy_{etype}")
+        ind = f3.selectbox("Yang dibandingkan", inds, format_func=nama_ind, key=f"pb_si_{etype}")
+        if not sel_e or not sel_y or not ind:
+            st.info(f"Pilih minimal satu {lbl.lower()} dan satu tahun.")
+            return
+
+        d = df_all[df_all["Entitas"].isin(sel_e) & df_all["Tahun"].astype(int).isin(sel_y)]
+        if d.empty or ind not in d.columns:
+            st.warning("Tidak ada data untuk pilihan ini.")
+            return
+        piv = d.pivot_table(index="Entitas", columns="Tahun", values=ind, aggfunc="last")
+        piv.columns = [str(int(c)) for c in piv.columns]
+        tampil = piv.apply(lambda col: col.map(lambda v: nilai_titik(ind, v)))
+        tampil.index.name = lbl
+        st.markdown(f"**{nama_ind(ind)}**")
+        st.dataframe(tampil.reset_index(), hide_index=True, width="stretch")
+
+        fig = render_comparison_chart(d, "Grafik Batang", ind, tinggi=360)
+        if fig is not None:
+            gambar(fig, f"pb_chart_{etype}_{ind}")
+
+        th_last = max(int(c) for c in piv.columns)
+        s_last = piv[str(th_last)].dropna()
+        if len(s_last) >= 1:
+            st.success(
+                f"Tahun {th_last}: tertinggi **{s_last.idxmax()}** ({nilai_titik(ind, s_last.max())}), "
+                f"terendah **{s_last.idxmin()}** ({nilai_titik(ind, s_last.min())})."
+            )
+
+
 def hal_perbandingan_daerah():
     render_comparison_page("daerah")
 
@@ -4464,7 +4619,7 @@ def hal_data_grafik():
             vtype = st.radio("Kategori Objek", ["daerah", "perusahaan"], format_func=lambda x: "Daerah" if x == "daerah" else "Perusahaan", horizontal=True, key="dg_vtype")
             df_v = build_comparison_dataframe(ss.active_project_id, vtype)
             if df_v.empty:
-                st.info(f"Belum ada data {vtype} di project aktif. Tambahkan melalui menu Perbandingan {vtype.title()}.")
+                st.info(f"Belum ada data {vtype} di project aktif. Tambahkan melalui menu Perbandingan.")
             else:
                 ents_v = sorted(df_v["Entitas"].unique())
                 yrs_v = sorted(df_v["Tahun"].unique())
@@ -4782,8 +4937,7 @@ HALAMAN = {
     "Analisis Risiko": hal_risiko,
     "Analisis Pajak": hal_pajak,
     "Analisis Keuangan": hal_keuangan,
-    "Perbandingan Daerah": hal_perbandingan_daerah,
-    "Perbandingan Perusahaan": hal_perbandingan_perusahaan,
+    "Perbandingan": hal_perbandingan,
     "Data & Grafik": hal_data_grafik,
     "Laporan": hal_laporan,
     "Pengaturan": hal_pengaturan,
