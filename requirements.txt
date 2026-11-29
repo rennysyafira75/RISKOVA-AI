@@ -1,10 +1,15 @@
-streamlit==1.67.0
-pandas>=2.2
-numpy>=1.26
-plotly>=5.24
-openpyxl>=3.1
-groq>=0.30
-fpdf2>=2.8
-pypdf>=5.0
-python-docx>=1.1
-matplotlib>=3.9
+# RISKOVA AI - dependensi
+# Pasang dengan: pip install -r requirements.txt
+
+openai>=1.40.0
+python-dotenv>=1.0.1
+
+# Impor Excel (.xlsx/.xlsm) dan Excel lama (.xls)
+openpyxl>=3.1.2
+xlrd>=2.0.1
+
+# Impor PDF (tabel teks)
+pypdf>=4.0.0
+
+# Catatan: Word (.docx) dibaca hanya dengan pustaka bawaan Python,
+# jadi tidak perlu python-docx. Format .doc lama tidak didukung.
