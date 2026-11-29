@@ -85,7 +85,14 @@ div[data-testid="stForm"] {{ background:#fff; border-radius:14px; border:1px sol
 # ------------------------ DAFTAR TETAP -------------------------
 SEKTOR = ["Pemerintah Daerah", "Swasta"]
 MENU = ["Beranda", "Chat AI", "Analisis Risiko", "Analisis Pajak",
-        "Analisis Keuangan", "Data & Grafik", "Laporan", "Pengaturan"]
+        "Analisis Keuangan", "Data & Grafik", "Perbandingan", "Laporan", "Pengaturan",
+        "Riwayat Chat"]
+MENU_RINGKAS = ["Perbandingan", "Pengaturan", "Riwayat Chat"]   # halaman tanpa kartu ringkasan
+KOLOM_BANDING = {
+    "Pemerintah Daerah": [("PAD_Realisasi", "Realisasi PAD"), ("Total_Pendapatan", "Total pendapatan"),
+                          ("Belanja_Realisasi", "Realisasi belanja")],
+    "Swasta": [("Penjualan", "Penjualan"), ("Laba_Bersih", "Laba bersih"), ("Total_Aset", "Total aset")],
+}
 PAJAK_PILIHAN = {
     "Pemerintah Daerah": ["Pajak Hotel", "Pajak Restoran", "Pajak Hiburan", "Pajak Parkir",
                           "Pajak Reklame", "PBB-P2", "BPHTB"],
@@ -225,6 +232,12 @@ if "siap" not in ss:
     ss.portal = False
     ss.dokumen = ""
     ss.pajak_tambahan = {s: [] for s in SEKTOR}
+if "riwayat" not in ss:
+    ss.riwayat = []          # daftar percakapan: {id, waktu, judul, pesan}
+    ss.chat_id = 1
+if "banding" not in ss:
+    ss.banding = {s: {} for s in SEKTOR}     # nama daerah / perusahaan -> tabel keuangan
+    ss.banding_ver = 0
 
 
 def kunci_api():
@@ -247,7 +260,7 @@ def rapikan(df):
 
 # File "data_apbd.xls" dari Portal APBD DJPK (djpk.kemenkeu.go.id/portal/data/apbd)
 # sebenarnya berformat XML (bukan Excel biasa), berisi kolom Akun / Anggaran / Realisasi
-# untuk SATU tahun, dan tidak memuat tahunnya. Tahun dipilih pengguna di panel kanan.
+# untuk SATU tahun, dan tidak memuat tahunnya. Tahun dipilih pengguna di Pengaturan Analisis.
 def baca_portal_apbd(isi):
     """bytes -> {akun: (anggaran, realisasi)} atau None bila bukan file Portal APBD."""
     import xml.etree.ElementTree as ET
@@ -670,9 +683,9 @@ def grafik_batang(x, seri, tinggi=300, teks=None, rupiah=True):
     fig = go.Figure()
     if rupiah:                                   # tampilkan dalam Rp miliar
         seri = {k: np.array(v, dtype=float) / 1e9 for k, v in seri.items()}
-    warna = [BIRU_MUDA, BIRU, HIJAU, KUNING]
+    warna = [BIRU_MUDA, BIRU, HIJAU, KUNING, MERAH, ABU, NAVY]
     for i, (nama, y) in enumerate(seri.items()):
-        fig.add_trace(go.Bar(x=[str(v) for v in x], y=y, name=nama, marker_color=warna[i % 4],
+        fig.add_trace(go.Bar(x=[str(v) for v in x], y=y, name=nama, marker_color=warna[i % len(warna)],
                              text=teks if teks is not None else None, textposition="outside"))
     fig.update_layout(barmode="group", showlegend=len(seri) > 1)
     fig = tata(fig, tinggi)
@@ -766,6 +779,21 @@ def tanya_ai(pertanyaan, h):
         return f"Maaf, AI belum bisa menjawab. Pesan dari Groq: {e}"
 
 
+def simpan_riwayat():
+    """Percakapan yang sedang berjalan dicatat ke menu Riwayat Chat."""
+    if not ss.chat:
+        return
+    judul = next((m["content"] for m in ss.chat if m["role"] == "user"), "Percakapan")
+    judul = " ".join(judul.split())
+    catat = {"id": ss.chat_id, "waktu": dt.datetime.now(dt.timezone(dt.timedelta(hours=7))).strftime("%d-%m-%Y %H:%M WIB"),
+             "judul": judul[:70] + ("..." if len(judul) > 70 else ""), "pesan": list(ss.chat)}
+    for i, r in enumerate(ss.riwayat):
+        if r["id"] == ss.chat_id:
+            ss.riwayat[i] = catat
+            return
+    ss.riwayat.append(catat)
+
+
 def kirim_pertanyaan(teks, h):
     teks = (teks or "").strip()
     if not teks:
@@ -774,6 +802,7 @@ def kirim_pertanyaan(teks, h):
         jawab = tanya_ai(teks, h)
     ss.chat.append({"role": "user", "content": teks})
     ss.chat.append({"role": "assistant", "content": jawab})
+    simpan_riwayat()
     st.rerun()
 
 
@@ -783,7 +812,7 @@ def kolom_input(key, h):
         teks = a.text_input("Pertanyaan", placeholder="Tanyakan analisis apa saja...",
                             label_visibility="collapsed")
         kirim = b.form_submit_button("Kirim", width="stretch")
-    st.caption("Lampirkan file lewat **Unggah data** di panel kanan (Excel / CSV / Word / PDF).")
+    st.caption("Lampirkan file lewat **Unggah data** di bagian Pengaturan Analisis (Excel / CSV / Word / PDF).")
     if kirim:
         kirim_pertanyaan(teks, h)
 
@@ -952,12 +981,16 @@ with st.sidebar:
                 unsafe_allow_html=True)
     menu = st.radio("Menu", MENU, label_visibility="collapsed", key="menu")
 
-kiri, kanan = st.columns([3.1, 1.15], gap="medium")
+kiri = st.container()
+atas = kiri.container()          # tempat judul halaman (diisi setelah data dihitung)
+RINGKAS = menu in MENU_RINGKAS
 
-# ------------------ PANEL KANAN: PENGATURAN --------------------
-with kanan:
-    with kartu("atur", "Pengaturan Analisis"):
-        sektor = st.selectbox("1. Pilih sektor", SEKTOR, key="sektor")
+# --------------- PENGATURAN ANALISIS (DI TENGAH) ---------------
+with kiri:
+    with (st.expander("Pengaturan Analisis") if RINGKAS else kartu("atur", "Pengaturan Analisis")):
+        tahun_ini = dt.date.today().year
+        c1, c2, c3, c4 = st.columns([1.3, 1.7, 0.8, 0.8])
+        sektor = c1.selectbox("1. Pilih sektor", SEKTOR, key="sektor")
         if sektor != ss.sektor_aktif:           # sektor diganti -> isian ikut berubah
             ss.sektor_aktif = sektor
             if ss.data_contoh:
@@ -965,29 +998,27 @@ with kanan:
             ss.tarif = tarif_kosong(PAJAK_AWAL[sektor], 2022)
             ss.tarif_ver += 1
         pemda = sektor == "Pemerintah Daerah"
-        st.markdown(pil("Mode: " + sektor, "Rendah" if pemda else "Sedang"), unsafe_allow_html=True)
         if pemda:
-            nama = st.text_input("2. Nama daerah (ketik sendiri)", "Kabupaten Bengkalis",
+            nama = c2.text_input("2. Nama daerah (ketik sendiri)", "Kabupaten Bengkalis",
                                  placeholder="Ketik nama daerah", key="nama_pemda")
         else:
-            nama = st.text_input("2. Nama perusahaan (ketik sendiri)", "",
+            nama = c2.text_input("2. Nama perusahaan (ketik sendiri)", "",
                                  placeholder="Ketik nama perusahaan", key="nama_swasta")
+        th_awal = c3.number_input("3. Tahun awal", 2000, tahun_ini + 5, 2022, key="th_awal")
+        th_akhir = c4.number_input("Tahun akhir", 2000, tahun_ini + 5, 2024, key="th_akhir")
+        periode_ok = th_akhir >= th_awal
+        if not periode_ok:
+            st.error("Tahun akhir tidak boleh lebih kecil dari tahun awal.")
+        d1, d2 = st.columns(2)
         pilihan = PAJAK_PILIHAN[sektor] + [p for p in ss.pajak_tambahan[sektor] if p not in PAJAK_PILIHAN[sektor]]
-        daftar_pajak = st.multiselect("3. Jenis pajak (pilih atau ketik)", pilihan, default=PAJAK_AWAL[sektor],
+        daftar_pajak = d1.multiselect("4. Jenis pajak (pilih atau ketik)", pilihan, default=PAJAK_AWAL[sektor],
                                       accept_new_options=True, key=f"pajak_{sektor}",
                                       placeholder="Ketik nama pajak lain, lalu Enter...")
         for p in daftar_pajak:                  # pajak yang diketik sendiri disimpan ke daftar
             if p not in pilihan:
                 ss.pajak_tambahan[sektor].append(p)
-        st.markdown("<div style='font-size:14px;margin-bottom:2px'>4. Periode</div>", unsafe_allow_html=True)
-        c1, c2 = st.columns(2)
-        tahun_ini = dt.date.today().year
-        th_awal = c1.number_input("Tahun awal", 2000, tahun_ini + 5, 2022, key="th_awal", label_visibility="collapsed")
-        th_akhir = c2.number_input("Tahun akhir", 2000, tahun_ini + 5, 2024, key="th_akhir", label_visibility="collapsed")
-        periode_ok = th_akhir >= th_awal
-        if not periode_ok:
-            st.error("Tahun akhir tidak boleh lebih kecil dari tahun awal.")
-        berkas = st.file_uploader("Unggah data", type=["xlsx", "xls", "csv", "docx", "pdf"],
+        d1.caption("Tarif & golongan diisi di menu **Analisis Pajak**.")
+        berkas = d2.file_uploader("5. Unggah data", type=["xlsx", "xls", "csv", "docx", "pdf"],
                                   accept_multiple_files=True, key="berkas",
                                   help="Excel/CSV dibaca langsung. Word/PDF hanya dibaca teksnya.")
         tahun_portal = {}
@@ -995,13 +1026,13 @@ with kanan:
                    and baca_portal_apbd(f.getvalue()) is not None]
         if _portal:
             st.caption("File dari **Portal APBD** tidak memuat tahun. Pilih tahun untuk tiap file:")
+            kol_th = st.columns(4)
             for i, f in enumerate(_portal):
-                tahun_portal[f.name] = st.number_input(
+                tahun_portal[f.name] = kol_th[i % 4].number_input(
                     f.name, 2000, tahun_ini + 5, min(int(th_awal) + i, tahun_ini + 5),
                     key=f"th_portal_{f.name}")
             if len(set(tahun_portal.values())) < len(_portal):
                 st.error("Ada file dengan tahun yang sama. Tiap file harus beda tahun.")
-        st.caption("5. Tarif & golongan diisi di menu **Analisis Pajak**.")
         if st.button("Analisis", width="stretch", key="btn_analisis"):
             if not periode_ok:
                 st.toast("Perbaiki periode terlebih dahulu.")
@@ -1114,7 +1145,7 @@ def kepala():
     n = len(H["catatan"]) + (1 if H["tarif_kosong"] else 0)
     b.markdown(f"<div class='rk-user'>🔔 {n} &nbsp;·&nbsp; 👤 Pengguna</div>", unsafe_allow_html=True)
     if ss.data_contoh:
-        st.info("Yang tampil sekarang adalah **data contoh** (ilustrasi). Unggah data Anda di panel kanan, lalu klik **Analisis**.")
+        st.info("Yang tampil sekarang adalah **data contoh** (ilustrasi). Unggah data Anda di bagian Pengaturan Analisis, lalu klik **Analisis**.")
 
 
 def peringatan():
@@ -1211,9 +1242,12 @@ def hal_chat():
             with st.chat_message(m["role"], avatar="👤" if m["role"] == "user" else "🛡️"):
                 st.markdown(m["content"])
     kolom_input("chat", H)
-    if ss.chat and st.button("Hapus percakapan", key="hapus_chat"):
-        ss.chat = []
-        st.rerun()
+    if ss.chat:
+        if st.button("Percakapan baru", key="chat_baru"):
+            ss.chat = []
+            ss.chat_id = max([r["id"] for r in ss.riwayat] + [ss.chat_id]) + 1
+            st.rerun()
+        st.caption("Percakapan ini tetap tersimpan di menu **Riwayat Chat**.")
 
 
 def hal_risiko():
@@ -1466,36 +1500,216 @@ def hal_pengaturan():
             st.rerun()
 
 
+# ---------------- PERBANDINGAN DAERAH / PERUSAHAAN -------------
+def rapikan_keu(keu, s):
+    """Samakan kolom dan jenis angka tabel keuangan untuk sektor s."""
+    keu = keu.copy()
+    for c in KOLOM_KEU[s]:
+        if c not in keu.columns:
+            keu[c] = np.nan
+    keu = keu[KOLOM_KEU[s]].apply(pd.to_numeric, errors="coerce")
+    keu = keu.dropna(subset=["Tahun"]).drop_duplicates("Tahun")
+    keu["Tahun"] = keu["Tahun"].astype(int)
+    return keu.sort_values("Tahun").reset_index(drop=True)
+
+
+def contoh_banding(s):
+    """Tiga data ilustrasi (BUKAN data resmi) untuk mencoba menu Perbandingan."""
+    sebut = "Daerah" if s == SEKTOR[0] else "Perusahaan"
+    hasil = {}
+    for i, (huruf, skala) in enumerate([("A", 1.0), ("B", 0.7), ("C", 1.35)]):
+        keu = contoh_data(s)[0]
+        for c in keu.columns:
+            if c != "Tahun":
+                keu[c] = keu[c] * skala
+        for c, _ in KOLOM_BANDING[s][:1]:
+            keu[c] = keu[c] * (1 + 0.12 * i)
+        hasil[f"Contoh {sebut} {huruf}"] = keu
+    return hasil
+
+
+def hal_banding():
+    with kartu("banding_isi", "Perbandingan", "Bandingkan beberapa daerah atau beberapa perusahaan."):
+        s = st.radio("Mau membandingkan apa?", SEKTOR, index=SEKTOR.index(sektor), horizontal=True,
+                     key="banding_sektor")
+        sebut = "daerah" if s == SEKTOR[0] else "perusahaan"
+        daftar, v = ss.banding[s], ss.banding_ver
+        st.markdown(f"**Tambah {sebut}**")
+        a, b = st.columns(2)
+        nm = a.text_input(f"Nama {sebut}", key=f"banding_nama_{v}", placeholder=f"Ketik nama {sebut}")
+        berkas = b.file_uploader("File datanya (Excel / CSV / Portal APBD)", type=["xlsx", "xls", "csv"],
+                                 accept_multiple_files=True, key=f"banding_file_{v}",
+                                 help="Satu daerah / perusahaan boleh beberapa file (misalnya satu file per tahun).")
+        tahun_portal = {}
+        portal = [f for f in (berkas or []) if baca_portal_apbd(f.getvalue()) is not None]
+        if portal:
+            st.caption("File dari **Portal APBD** tidak memuat tahun. Pilih tahun untuk tiap file:")
+            kol_th = st.columns(4)
+            for i, f in enumerate(portal):
+                tahun_portal[f.name] = kol_th[i % 4].number_input(
+                    f.name, 2000, dt.date.today().year + 5, min(int(th_awal) + i, dt.date.today().year + 5),
+                    key=f"banding_th_{v}_{f.name}")
+        t1, t2, t3 = st.columns(3)
+        if t1.button("Tambahkan", width="stretch", key="banding_tambah"):
+            nm = (nm or "").strip()
+            if not nm:
+                st.error(f"Isi nama {sebut} dulu.")
+            elif not berkas:
+                st.error("Pilih file datanya dulu.")
+            elif len(set(tahun_portal.values())) < len(portal):
+                st.error("Ada file dengan tahun yang sama. Tiap file harus beda tahun.")
+            else:
+                keu, _, _, pesan = baca_unggahan(berkas, tahun_portal)
+                for m in pesan:
+                    st.warning(m)
+                keu = rapikan_keu(keu, s) if keu is not None else None
+                if keu is None or keu.empty or keu.drop(columns="Tahun").isna().all().all():
+                    st.error(f"Data keuangan untuk sektor {s} tidak ditemukan di file itu.")
+                else:
+                    daftar[nm] = keu
+                    ss.banding_ver += 1
+                    st.rerun()
+        if t2.button("Pakai data yang sedang dianalisis", width="stretch", key="banding_aktif",
+                     disabled=(s != sektor or H["keu"].empty)):
+            daftar[(nama or "Data saat ini").strip()] = rapikan_keu(H["keu"], s)
+            ss.banding_ver += 1
+            st.rerun()
+        if t3.button("Isi dengan 3 data contoh", width="stretch", key="banding_contoh"):
+            daftar.update(contoh_banding(s))
+            ss.banding_ver += 1
+            st.rerun()
+        if daftar:
+            st.markdown(f"**Daftar {sebut} ({len(daftar)})**")
+            x, y = st.columns([3, 1], vertical_alignment="bottom")
+            buang = x.selectbox("Hapus dari daftar", list(daftar), key=f"banding_buang_{v}")
+            if y.button("Hapus", width="stretch", key="banding_hapus"):
+                daftar.pop(buang, None)
+                ss.banding_ver += 1
+                st.rerun()
+    if not daftar:
+        st.info(f"Belum ada {sebut} di daftar. Tambahkan minimal 2 untuk mulai membandingkan.")
+        return
+    with kartu("banding_hasil", "Hasil perbandingan"):
+        pilih = st.multiselect(f"Pilih {sebut} yang mau dibandingkan", list(daftar), default=list(daftar),
+                               key=f"banding_pilih_{s}_{v}")
+        if len(pilih) < 2:
+            st.info(f"Pilih minimal 2 {sebut}.")
+            return
+        tahun = sorted({int(t) for n in pilih for t in daftar[n]["Tahun"]})
+        th = st.selectbox("Tahun", tahun, index=len(tahun) - 1, key=f"banding_tahun_{s}_{v}")
+        rasio = {n: hitung_rasio(daftar[n], s) for n in pilih}
+        nama_rasio = [c for c in rasio[pilih[0]].columns if c != "Tahun"]
+
+        def nilai(n, ukuran, t):
+            sumber = daftar[n] if ukuran in daftar[n].columns else rasio[n]
+            baris = sumber[sumber["Tahun"] == t]
+            return float(baris[ukuran].iloc[0]) if not baris.empty and ada(baris[ukuran].iloc[0]) else np.nan
+
+        tabel = []
+        for kol, label in KOLOM_BANDING[s]:
+            tabel.append({"Ukuran": label, **{n: rp(nilai(n, kol, th)) for n in pilih}})
+        for r in nama_rasio:
+            tabel.append({"Ukuran": r, **{n: (angka(nilai(n, r, th)) + ARTI_RASIO[r][1]
+                                              if ada(nilai(n, r, th)) else "–") for n in pilih}})
+        st.dataframe(pd.DataFrame(tabel), hide_index=True, width="stretch")
+        st.caption("Tanda – berarti datanya tidak tersedia untuk tahun itu.")
+
+        label_kol = {label: kol for kol, label in KOLOM_BANDING[s]}
+        ukuran = st.selectbox("Grafik", list(label_kol) + nama_rasio, key=f"banding_ukuran_{s}")
+        kol = label_kol.get(ukuran, ukuran)
+        uang = ukuran in label_kol
+        gambar(grafik_batang(tahun, {n: [nilai(n, kol, t) for t in tahun] for n in pilih}, 340, rupiah=uang),
+               f"banding_grafik_{s}")
+        ada_nilai = {n: nilai(n, kol, th) for n in pilih if ada(nilai(n, kol, th))}
+        if ada_nilai:
+            atas_, bawah_ = max(ada_nilai, key=ada_nilai.get), min(ada_nilai, key=ada_nilai.get)
+            tulis = (lambda x: rp(x)) if uang else (lambda x: angka(x) + ARTI_RASIO[ukuran][1])
+            st.write(f"{ukuran} tahun {th}: tertinggi **{atas_}** ({tulis(ada_nilai[atas_])}), "
+                     f"terendah **{bawah_}** ({tulis(ada_nilai[bawah_])}).")
+
+
+# ------------------------ RIWAYAT CHAT -------------------------
+def teks_riwayat(daftar):
+    b = []
+    for r in daftar:
+        b.append(f"=== {r['waktu']} - {r['judul']} ===")
+        for m in r["pesan"]:
+            b.append(("Anda: " if m["role"] == "user" else "RISKOVA AI: ") + m["content"])
+            b.append("")
+        b.append("")
+    return "\n".join(b)
+
+
+def buka_riwayat(id_):
+    for r in ss.riwayat:
+        if r["id"] == id_:
+            ss.chat, ss.chat_id, ss.menu = list(r["pesan"]), id_, "Chat AI"
+
+
+def hapus_riwayat(id_):
+    ss.riwayat = [r for r in ss.riwayat if r["id"] != id_]
+    if ss.chat_id == id_:
+        ss.chat = []
+
+
+def hal_riwayat():
+    with kartu("riwayat", "Riwayat Chat"):
+        if not ss.riwayat:
+            st.write("Belum ada percakapan. Mulai bertanya di menu **Chat AI**.")
+            return
+        for r in reversed(ss.riwayat):
+            with st.expander(f"{r['waktu']}  |  {r['judul']}"):
+                for m in r["pesan"]:
+                    st.markdown("**Anda:**" if m["role"] == "user" else "**RISKOVA AI:**")
+                    st.markdown(m["content"])
+                a, b, c = st.columns(3)
+                a.button("Lanjutkan", width="stretch", key=f"rw_buka_{r['id']}",
+                         on_click=buka_riwayat, args=(r["id"],))
+                b.download_button("Unduh", teks_riwayat([r]), f"Riwayat_Chat_{r['id']}.txt", "text/plain",
+                                  width="stretch", key=f"rw_unduh_{r['id']}")
+                c.button("Hapus", width="stretch", key=f"rw_hapus_{r['id']}",
+                         on_click=hapus_riwayat, args=(r["id"],))
+        st.download_button("Unduh semua riwayat", teks_riwayat(ss.riwayat), "Riwayat_Chat_RISKOVA.txt",
+                           "text/plain", key="rw_unduh_semua")
+        st.caption("Riwayat tersimpan selama aplikasi dibuka. Unduh bila ingin menyimpannya.")
+
+
 HALAMAN = {"Beranda": hal_beranda, "Chat AI": hal_chat, "Analisis Risiko": hal_risiko,
            "Analisis Pajak": hal_pajak, "Analisis Keuangan": hal_keuangan, "Data & Grafik": hal_data,
-           "Laporan": hal_laporan, "Pengaturan": hal_pengaturan}
+           "Perbandingan": hal_banding, "Laporan": hal_laporan, "Pengaturan": hal_pengaturan,
+           "Riwayat Chat": hal_riwayat}
 
-with kiri:
+with atas:
     kepala()
+with kiri:
     HALAMAN[menu]()
 
-# -------------- PANEL KANAN: KESIMPULAN & RINGKASAN ------------
-with kanan:
-    with kartu("patuh", "Kepatuhan Wajib Pajak" if pemda else "Kepatuhan Pajak"):
-        if ada(H["kepatuhan"]):
-            v = H["kepatuhan"]
-            gambar(grafik_donut(["Patuh", "Belum"], [v, max(0, 100 - v)], pct(v), [HIJAU, "#E1E7F2"], 190), "donut_patuh")
-            label = "Sangat Baik" if v >= 85 else "Baik" if v >= 70 else "Cukup" if v >= 50 else "Rendah"
-            st.markdown(f"<div class='rk-center'>{pil(label, 'Rendah' if v >= 70 else 'Sedang' if v >= 50 else 'Tinggi')}</div>",
+# ------------- BAGIAN BAWAH: KESIMPULAN & RINGKASAN ------------
+if not RINGKAS:
+    b1, b2, b3 = kiri.columns(3)
+    with b1:
+        with kartu("patuh", "Kepatuhan Wajib Pajak" if pemda else "Kepatuhan Pajak"):
+            if ada(H["kepatuhan"]):
+                v = H["kepatuhan"]
+                gambar(grafik_donut(["Patuh", "Belum"], [v, max(0, 100 - v)], pct(v), [HIJAU, "#E1E7F2"], 190), "donut_patuh")
+                label = "Sangat Baik" if v >= 85 else "Baik" if v >= 70 else "Cukup" if v >= 50 else "Rendah"
+                st.markdown(f"<div class='rk-center'>{pil(label, 'Rendah' if v >= 70 else 'Sedang' if v >= 50 else 'Tinggi')}</div>",
+                            unsafe_allow_html=True)
+            else:
+                st.caption("Data belum tersedia. " + ("Lengkapi kolom WP_Terdaftar dan WP_Patuh." if pemda
+                                                      else "Isi tarif agar pajak terhitung bisa dibandingkan dengan pembayaran."))
+    with b2:
+        with kartu("ringkas", "Ringkasan Data"):
+            st.markdown(f"<div class='rk-sub'>{H['label_utama']}</div><div class='rk-big'>{rp(H['nilai_utama'])}</div>",
                         unsafe_allow_html=True)
-        else:
-            st.caption("Data belum tersedia. " + ("Lengkapi kolom WP_Terdaftar dan WP_Patuh." if pemda
-                                                  else "Isi tarif agar pajak terhitung bisa dibandingkan dengan pembayaran."))
-    with kartu("ringkas", "Ringkasan Data"):
-        st.markdown(f"<div class='rk-sub'>{H['label_utama']}</div><div class='rk-big'>{rp(H['nilai_utama'])}</div>",
-                    unsafe_allow_html=True)
-        if H["prediksi"]:
-            st.markdown(f"<div class='rk-sub' style='margin-top:8px'>Prediksi {H['prediksi'][0][0]}</div>"
-                        f"<div style='font-weight:700;color:{NAVY}'>{rp(H['prediksi'][1][0])}</div>"
-                        f"<div class='rk-sub'>Tren linear dari {len(H['keu'])} tahun data</div>", unsafe_allow_html=True)
-        else:
-            st.markdown("<div class='rk-sub' style='margin-top:8px'>Prediksi butuh minimal 3 tahun data</div>",
-                        unsafe_allow_html=True)
-    with kartu("simpul", "Kesimpulan Umum"):
-        st.write(H["kesimpulan"])
-        st.caption(("Angka berasal dari data contoh. " if ss.data_contoh else "") + CATATAN_AI)
+            if H["prediksi"]:
+                st.markdown(f"<div class='rk-sub' style='margin-top:8px'>Prediksi {H['prediksi'][0][0]}</div>"
+                            f"<div style='font-weight:700;color:{NAVY}'>{rp(H['prediksi'][1][0])}</div>"
+                            f"<div class='rk-sub'>Tren linear dari {len(H['keu'])} tahun data</div>", unsafe_allow_html=True)
+            else:
+                st.markdown("<div class='rk-sub' style='margin-top:8px'>Prediksi butuh minimal 3 tahun data</div>",
+                            unsafe_allow_html=True)
+    with b3:
+        with kartu("simpul", "Kesimpulan Umum"):
+            st.write(H["kesimpulan"])
+            st.caption(("Angka berasal dari data contoh. " if ss.data_contoh else "") + CATATAN_AI)
