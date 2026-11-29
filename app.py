@@ -1,613 +1,1501 @@
-# RISKOVA AI - Dari angka ke keputusan
-# Jalankan:  pip install -r requirements.txt  lalu  streamlit run app.py
-# AI (opsional): isi OPENAI_API_KEY di environment atau .streamlit/secrets.toml
-import os, io, json, base64, uuid, datetime as dt
+# ==============================================================
+# RISKOVA AI - Dashboard AI untuk Analisis Keuangan, Pajak,
+# Risiko, dan Prediksi (Pemerintah Daerah & Swasta)
+#
+# Cara menjalankan di komputer :  streamlit run app.py
+# Kunci API Groq               :  isi GROQ_API_KEY di Streamlit Secrets
+#                                 (atau ketik di menu Pengaturan)
+#
+# Prinsip: semua ANGKA dihitung oleh rumus di file ini.
+# AI (Groq) hanya menjelaskan angka yang sudah dihitung.
+# ==============================================================
+import datetime as dt
+import io
+import json
+import os
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-st.set_page_config(page_title="RISKOVA AI", page_icon="📊", layout="wide")
+st.set_page_config(page_title="RISKOVA AI", page_icon="🛡️", layout="wide",
+                   initial_sidebar_state="expanded")
 
-# ------------------------------------------------------------------ TAMPILAN
-TEAL, DARK, SOFT, GOLD, CREAM, RED = "#0F5C57", "#0E2E2C", "#9EC5C0", "#F0B63F", "#F6F4EF", "#C0392B"
+# ---------------------------- WARNA ----------------------------
+NAVY, BIRU, BIRU_MUDA = "#14274E", "#2F5FD0", "#6E98F0"
+HIJAU, KUNING, MERAH, ABU = "#1F9D74", "#F2B632", "#E5534B", "#5B6B8C"
+
 st.markdown(f"""
 <style>
-.stApp {{ background:{CREAM}; }}
-section[data-testid="stSidebar"] {{ background:{DARK}; }}
-section[data-testid="stSidebar"] * {{ color:#E8F0EE !important; }}
-section[data-testid="stSidebar"] div[role="radiogroup"] label {{ padding:8px 12px; border-radius:8px; }}
-section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {{ background:#1D4A46; font-weight:700; }}
-h1,h2,h3 {{ color:{TEAL}; }}
-.brand {{ color:{GOLD} !important; font-size:26px; font-weight:800; margin-bottom:0; }}
-.tag {{ font-size:12px; opacity:.8; margin-top:-4px; }}
-.card {{ background:#fff; border:1px solid #E4E0D6; border-radius:14px; padding:16px 18px; margin-bottom:10px; }}
-.card .lbl {{ font-size:13px; color:#555; }}
-.card .val {{ font-size:30px; font-weight:800; color:#1b1b1b; }}
-.card .sub {{ font-size:12px; color:#666; }}
-.pill {{ display:inline-block; padding:2px 10px; border-radius:999px; font-size:12px; font-weight:700; float:right; margin-top:10px; }}
-.p-low {{ background:#FCE9C0; color:#8A5A00; }} .p-mid {{ background:#DDEEEB; color:{TEAL}; }}
-.p-bad {{ background:#FBDADA; color:{RED}; }} .p-good {{ background:#D8F0DC; color:#1E7A35; }}
-.ai {{ background:#E3EEEC; border-radius:14px; padding:16px 18px; line-height:1.6; }}
-.note {{ background:#FCF0D4; border-radius:12px; padding:10px 14px; color:#7A5200; font-size:13px; }}
-.warn {{ background:#FBDADA; border-radius:12px; padding:10px 14px; color:{RED}; font-size:14px; }}
-</style>""", unsafe_allow_html=True)
+.stApp {{ background:#EEF3FB; }}
+header[data-testid="stHeader"] {{ background:transparent; }}
+.block-container {{ padding-top:1.4rem; padding-bottom:2rem; max-width:1500px; }}
+h1,h2,h3,h4, p, label, li {{ color:{NAVY}; }}
 
-# ------------------------------------------------------------------ UTIL
-def rp(x, juta=False):
-    v = x * 1_000_000 if juta else x
-    return "Rp" + f"{v:,.0f}".replace(",", ".")
+/* ---------- Sidebar ---------- */
+section[data-testid="stSidebar"] {{ background:{NAVY}; }}
+section[data-testid="stSidebar"] * {{ color:#DCE6F9; }}
+section[data-testid="stSidebar"] div[role="radiogroup"] {{ gap:4px; }}
+section[data-testid="stSidebar"] div[role="radiogroup"] label {{
+  padding:10px 14px; border-radius:10px; width:100%; cursor:pointer; margin:0; }}
+section[data-testid="stSidebar"] div[role="radiogroup"] label > div:first-child:not(:only-child),
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div > div:first-child {{ display:none; }}
+section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {{ background:rgba(255,255,255,.08); }}
+section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {{ background:#E6EEFC; }}
+div[data-testid="stMultiSelect"] span[data-tag], span[data-baseweb="tag"] {{
+  background:#DDE7FB !important; border-radius:999px !important; }}
+div[data-testid="stMultiSelect"] span[data-tag] *, span[data-baseweb="tag"] * {{
+  color:{BIRU} !important; fill:{BIRU} !important; font-weight:700; }}
+section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) * {{
+  color:{NAVY}; font-weight:700; }}
+.rk-logo {{ display:flex; gap:10px; align-items:center; margin:4px 0 22px 4px; }}
+.rk-logo .nm {{ font-size:20px; font-weight:800; color:#fff; line-height:1.1; }}
+.rk-logo .sb {{ font-size:12px; color:#AEBEDF; }}
+
+/* ---------- Kartu ---------- */
+div[data-testid="stVerticalBlockBorderWrapper"],
+div[data-testid="stVerticalBlock"][class*="st-key-kartu"],
+div[class*="st-key-kartu"] {{
+  background:#fff; border-radius:16px !important; border:1px solid #DDE5F3 !important; }}
+div[class*="st-key-kartu"] {{ padding:18px 20px; }}
+div[class*="st-key-kartubiru"] {{ background:#E4ECFC; border-color:#C9D8F6 !important; }}
+.rk-title {{ font-size:17px; font-weight:800; color:{NAVY}; margin-bottom:4px; }}
+.rk-sub {{ font-size:12.5px; color:{ABU}; }}
+.rk-big {{ font-size:24px; font-weight:800; color:{NAVY}; line-height:1.2; }}
+.rk-tag {{ font-style:italic; color:{ABU}; font-size:14px; }}
+.rk-user {{ font-weight:700; color:{NAVY}; text-align:right; font-size:14px; }}
+.rk-bubble {{ background:#DDE7FB; border:1px solid #C9D8F6; border-radius:12px;
+  padding:13px 16px; color:{NAVY}; font-size:14.5px; margin-bottom:6px; }}
+.rk-pill {{ display:inline-block; padding:3px 14px; border-radius:999px; font-weight:700; font-size:13px; }}
+.rk-row {{ display:flex; justify-content:space-between; padding:5px 0; font-size:14px; color:{NAVY}; }}
+.rk-row b {{ color:{NAVY}; }}
+.rk-center {{ text-align:center; }}
+
+/* ---------- Tombol ---------- */
+.stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {{
+  background:{NAVY}; color:#fff; border:0; border-radius:10px; font-weight:700; }}
+.stButton > button:hover, .stDownloadButton > button:hover, .stFormSubmitButton > button:hover {{
+  background:#1E3A73; color:#fff; }}
+.stButton > button p, .stDownloadButton > button p, .stFormSubmitButton > button p {{ color:#fff; }}
+div[data-testid="stForm"] {{ background:#fff; border-radius:14px; border:1px solid #DDE5F3; }}
+</style>
+""", unsafe_allow_html=True)
+
+# ------------------------ DAFTAR TETAP -------------------------
+SEKTOR = ["Pemerintah Daerah", "Swasta"]
+MENU = ["Beranda", "Chat AI", "Analisis Risiko", "Analisis Pajak",
+        "Analisis Keuangan", "Data & Grafik", "Laporan", "Pengaturan"]
+PAJAK_PILIHAN = {
+    "Pemerintah Daerah": ["Pajak Hotel", "Pajak Restoran", "Pajak Hiburan", "Pajak Parkir",
+                          "Pajak Reklame", "PBB-P2", "BPHTB"],
+    "Swasta": ["PPh Badan", "PPN", "PPh 21", "PPh 22", "PPh 23", "PPh Final", "PBB"],
+}
+PAJAK_AWAL = {
+    "Pemerintah Daerah": ["Pajak Hotel", "Pajak Restoran", "Pajak Hiburan"],
+    "Swasta": ["PPh Badan", "PPN"],
+}
+KOLOM_KEU = {
+    "Pemerintah Daerah": ["Tahun", "PAD_Target", "PAD_Realisasi", "Pendapatan_Transfer",
+                          "Total_Pendapatan", "Belanja_Anggaran", "Belanja_Realisasi",
+                          "Belanja_Operasi", "Belanja_Modal"],
+    "Swasta": ["Tahun", "Aset_Lancar", "Persediaan", "Piutang", "Total_Aset", "Utang_Lancar",
+               "Total_Utang", "Ekuitas", "Penjualan", "HPP", "Laba_Bersih"],
+}
+KOLOM_PAJAK = ["Tahun", "Jenis_Pajak", "Golongan", "Dasar_Pengenaan", "Target", "Realisasi"]
+KOLOM_PAJAK_OPSIONAL = ["WP_Terdaftar", "WP_Patuh"]
+KOLOM_TARIF = ["Jenis_Pajak", "Golongan", "Tarif_Persen", "Batas_Maks_Persen",
+               "Sumber_Aturan", "Berlaku_Mulai"]
+KATEGORI_RISIKO = ["Keuangan", "Kepatuhan", "Operasional", "Indikasi Fraud"]
+MODEL_GROQ = ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+CATATAN_AI = ("Hasil ini adalah alat bantu, bukan pengganti audit, konsultasi pajak, "
+              "atau penilaian profesional.")
+
+
+# ---------------------- FORMAT ANGKA ---------------------------
+def ada(x):
+    return x is not None and not (isinstance(x, float) and np.isnan(x))
+
+
+def angka(x, d=2):
+    if not ada(x):
+        return "–"
+    return f"{x:,.{d}f}".replace(",", "#").replace(".", ",").replace("#", ".")
+
 
 def pct(x, d=1):
-    return f"{x:,.{d}f}%".replace(",", "X").replace(".", ",").replace("X", ".")
+    return "–" if not ada(x) else angka(x, d) + "%"
 
-def num(x, d=1):
-    return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
-def pill(text, kind):
-    return f'<span class="pill p-{kind}">{text}</span>'
+def rp(x):
+    if not ada(x):
+        return "–"
+    a = abs(x)
+    if a >= 1e12:
+        return f"Rp{angka(x / 1e12)} Triliun"
+    if a >= 1e9:
+        return f"Rp{angka(x / 1e9)} Miliar"
+    if a >= 1e6:
+        return f"Rp{angka(x / 1e6)} Juta"
+    return f"Rp{angka(x, 0)}"
 
-def card(label, value, badge="", kind="mid", sub=""):
-    st.markdown(f'<div class="card">{pill(badge, kind) if badge else ""}<div class="lbl">{label}</div>'
-                f'<div class="val">{value}</div><div class="sub">{sub}</div></div>', unsafe_allow_html=True)
 
-def level_risk(s):
-    b = st.session_state.batas_risiko
-    if s < b[0]: return "Rendah", "good"
-    if s < b[1]: return "Sedang", "low"
-    if s < b[2]: return "Tinggi", "bad"
-    return "Kritis", "bad"
-
-def kat_kemandirian(x):
-    return ("Rendah", "low") if x < 25 else ("Sedang", "mid") if x < 50 else ("Tinggi", "good")
-
-def kat_efektivitas(x):
-    return ("Kurang", "bad") if x < 80 else ("Cukup", "mid") if x < 100 else ("Efektif", "good")
-
-# ------------------------------------------------------------------ BACA FILE
-def read_file(f):
-    """Kembalikan dict: nama, jenis, teks, tabel(list df), gambar(bytes), status"""
-    name = f.name.lower(); data = f.getvalue()
-    out = {"nama": f.name, "jenis": "", "teks": "", "tabel": [], "gambar": None, "status": "Terbaca"}
+def bagi(a, b):
     try:
-        if name.endswith((".xlsx", ".xls")):
-            out["jenis"] = "Excel"
-            for sh, df in pd.read_excel(io.BytesIO(data), sheet_name=None).items():
-                out["tabel"].append(df); out["teks"] += f"\n[Sheet {sh}]\n{df.to_csv(index=False)}"
-        elif name.endswith(".csv"):
-            out["jenis"] = "CSV"; df = pd.read_csv(io.BytesIO(data))
-            out["tabel"].append(df); out["teks"] = df.to_csv(index=False)
-        elif name.endswith(".pdf"):
-            import pdfplumber
-            out["jenis"] = "PDF"; out["status"] = "Perlu konfirmasi"
-            with pdfplumber.open(io.BytesIO(data)) as pdf:
-                for p in pdf.pages[:50]:
-                    out["teks"] += (p.extract_text() or "") + "\n"
-                    for t in p.extract_tables():
-                        if t and len(t) > 1:
-                            out["tabel"].append(pd.DataFrame(t[1:], columns=[str(c) for c in t[0]]))
-        elif name.endswith(".docx"):
-            import docx
-            out["jenis"] = "Word"; out["status"] = "Perlu konfirmasi"
-            d = docx.Document(io.BytesIO(data))
-            out["teks"] = "\n".join(p.text for p in d.paragraphs)
-            for t in d.tables:
-                rows = [[c.text for c in r.cells] for r in t.rows]
-                if len(rows) > 1: out["tabel"].append(pd.DataFrame(rows[1:], columns=rows[0]))
-        elif name.endswith((".png", ".jpg", ".jpeg", ".webp")):
-            out["jenis"] = "Foto"; out["gambar"] = data; out["status"] = "Perlu konfirmasi"
+        if not ada(a) or not ada(b) or float(b) == 0:
+            return np.nan
+        return float(a) / float(b)
+    except Exception:
+        return np.nan
+
+
+def batasi(x, lo=0.0, hi=100.0):
+    return float(max(lo, min(hi, x)))
+
+
+# ------------------------ DATA CONTOH --------------------------
+def contoh_data(sektor):
+    """Data ilustrasi (BUKAN data resmi) agar dashboard langsung bisa dilihat."""
+    if sektor == "Pemerintah Daerah":
+        keu = pd.DataFrame({
+            "Tahun": [2022, 2023, 2024],
+            "PAD_Target": [420e9, 455e9, 500e9],
+            "PAD_Realisasi": [398e9, 441e9, 486e9],
+            "Pendapatan_Transfer": [3150e9, 3290e9, 3440e9],
+            "Total_Pendapatan": [3710e9, 3900e9, 4120e9],
+            "Belanja_Anggaran": [3800e9, 3950e9, 4200e9],
+            "Belanja_Realisasi": [3520e9, 3700e9, 3890e9],
+            "Belanja_Operasi": [2710e9, 2830e9, 2950e9],
+            "Belanja_Modal": [810e9, 870e9, 940e9],
+        })
+        dasar = {"Pajak Hotel": ("Hotel", 92e9, 410, 0.84), "Pajak Restoran": ("Restoran", 180e9, 1250, 0.80),
+                 "Pajak Hiburan": ("Bioskop", 34e9, 160, 0.78), "Pajak Parkir": ("Parkir", 21e9, 220, 0.74),
+                 "Pajak Reklame": ("Reklame", 26e9, 540, 0.82)}
+        tumbuh, kira = [1.00, 1.06, 1.15], 0.10
+    else:
+        keu = pd.DataFrame({
+            "Tahun": [2022, 2023, 2024],
+            "Aset_Lancar": [48e9, 55e9, 61e9], "Persediaan": [14e9, 17e9, 19e9],
+            "Piutang": [11e9, 13e9, 16e9], "Total_Aset": [120e9, 134e9, 150e9],
+            "Utang_Lancar": [26e9, 31e9, 37e9], "Total_Utang": [58e9, 67e9, 79e9],
+            "Ekuitas": [62e9, 67e9, 71e9], "Penjualan": [160e9, 178e9, 191e9],
+            "HPP": [112e9, 126e9, 138e9], "Laba_Bersih": [12.8e9, 13.4e9, 12.9e9],
+        })
+        dasar = {"PPh Badan": ("Laba fiskal", 16e9, 0, 0), "PPN": ("Penjualan", 160e9, 0, 0),
+                 "PPh 21": ("Penghasilan bruto pegawai", 22e9, 0, 0), "PPh 23": ("Jasa", 9e9, 0, 0)}
+        tumbuh, kira = [1.00, 1.08, 1.14], 0.11
+    baris = []
+    for i, th in enumerate([2022, 2023, 2024]):
+        for jenis, (gol, d0, wp, patuh) in dasar.items():
+            d = d0 * tumbuh[i]
+            b = {"Tahun": th, "Jenis_Pajak": jenis, "Golongan": gol, "Dasar_Pengenaan": d,
+                 "Target": d * kira, "Realisasi": d * kira * (0.93 + 0.02 * i)}
+            if sektor == "Pemerintah Daerah":
+                b["WP_Terdaftar"] = int(wp * (1 + 0.04 * i))
+                b["WP_Patuh"] = int(wp * (1 + 0.04 * i) * (patuh + 0.03 * i))
+            baris.append(b)
+    return keu, pd.DataFrame(baris)
+
+
+def tarif_kosong(daftar_pajak, tahun_awal):
+    return pd.DataFrame({
+        "Jenis_Pajak": pd.Series(list(daftar_pajak), dtype="object"),
+        "Golongan": pd.Series([""] * len(daftar_pajak), dtype="object"),
+        "Tarif_Persen": pd.Series([np.nan] * len(daftar_pajak), dtype="float"),
+        "Batas_Maks_Persen": pd.Series([np.nan] * len(daftar_pajak), dtype="float"),
+        "Sumber_Aturan": pd.Series([""] * len(daftar_pajak), dtype="object"),
+        "Berlaku_Mulai": pd.Series([int(tahun_awal)] * len(daftar_pajak), dtype="int"),
+    })
+
+
+# ---------------------- SESSION STATE --------------------------
+ss = st.session_state
+if "siap" not in ss:
+    ss.siap = True
+    ss.sektor_aktif = SEKTOR[0]
+    ss.keu, ss.pajak = contoh_data(SEKTOR[0])
+    ss.data_contoh = True
+    ss.tarif = tarif_kosong(PAJAK_AWAL[SEKTOR[0]], 2022)
+    ss.tarif_ver = 0
+    ss.chat = []
+    ss.bobot = {"Keuangan": 35, "Kepatuhan": 28, "Operasional": 22, "Indikasi Fraud": 15}
+    ss.batas = {"Sedang": 40, "Tinggi": 75, "Kritis": 90}
+    ss.api_key = ""
+    ss.model = MODEL_GROQ[0]
+    ss.portal = False
+    ss.dokumen = ""
+    ss.pajak_tambahan = {s: [] for s in SEKTOR}
+
+
+def kunci_api():
+    if ss.api_key:
+        return ss.api_key
+    try:
+        if "GROQ_API_KEY" in st.secrets:
+            return st.secrets["GROQ_API_KEY"]
+    except Exception:
+        pass
+    return os.environ.get("GROQ_API_KEY", "")
+
+
+# ----------------------- BACA UNGGAHAN -------------------------
+def rapikan(df):
+    df = df.copy()
+    df.columns = [str(c).strip().replace(" ", "_") for c in df.columns]
+    return df.dropna(how="all")
+
+
+# File "data_apbd.xls" dari Portal APBD DJPK (djpk.kemenkeu.go.id/portal/data/apbd)
+# sebenarnya berformat XML (bukan Excel biasa), berisi kolom Akun / Anggaran / Realisasi
+# untuk SATU tahun, dan tidak memuat tahunnya. Tahun dipilih pengguna di panel kanan.
+def baca_portal_apbd(isi):
+    """bytes -> {akun: (anggaran, realisasi)} atau None bila bukan file Portal APBD."""
+    import xml.etree.ElementTree as ET
+    awal = isi[:600].lstrip(b"\xef\xbb\xbf \r\n\t")
+    if not awal.startswith(b"<") or b"Workbook" not in awal:
+        return None
+    try:
+        akar = ET.fromstring(isi)
+    except Exception:
+        return None
+    baris = []
+    for row in akar.iter("{urn:schemas-microsoft-com:office:spreadsheet}Row"):
+        baris.append([(d.text or "").strip()
+                      for d in row.iter("{urn:schemas-microsoft-com:office:spreadsheet}Data")])
+    if not baris or [c.lower() for c in baris[0][:3]] != ["akun", "anggaran", "realisasi"]:
+        return None
+    akun = {}
+    for b in baris[1:]:
+        if len(b) < 3:
+            continue
+        try:
+            nilai = (float(b[1]), float(b[2]))
+        except ValueError:
+            continue
+        akun.setdefault(b[0].lower(), nilai)      # akun yang tertulis dua kali: pakai yang pertama
+    return akun or None
+
+
+def apbd_ke_tabel(akun, tahun):
+    """Akun Portal APBD -> satu baris data keuangan + satu baris pajak (total Pajak Daerah)."""
+    def a(nm, i):
+        v = akun.get(nm.lower())
+        return v[i] if v else np.nan
+
+    def jumlah(daftar, i):
+        v = [a(n, i) for n in daftar]
+        v = [x for x in v if ada(x)]
+        return sum(v) if v else np.nan
+
+    keu = {
+        "Tahun": int(tahun),
+        "PAD_Target": a("PAD", 0), "PAD_Realisasi": a("PAD", 1),
+        "Pendapatan_Transfer": jumlah(["Pendapatan Transfer Pemerintah Pusat",
+                                       "Pendapatan Transfer Antar Daerah"], 1),
+        "Total_Pendapatan": a("Pendapatan Daerah", 1),
+        "Belanja_Anggaran": a("Belanja Daerah", 0), "Belanja_Realisasi": a("Belanja Daerah", 1),
+        "Belanja_Operasi": jumlah(["Belanja Pegawai", "Belanja Barang dan Jasa", "Belanja Bunga",
+                                   "Belanja Subsidi", "Belanja Hibah", "Belanja Bantuan Sosial"], 1),
+        "Belanja_Modal": a("Belanja Modal", 1),
+    }
+    pajak = {"Tahun": int(tahun), "Jenis_Pajak": "Pajak Daerah", "Golongan": "",
+             "Dasar_Pengenaan": np.nan, "Target": a("Pajak Daerah", 0), "Realisasi": a("Pajak Daerah", 1)}
+    return keu, pajak
+
+
+def baca_unggahan(berkas_list, tahun_portal=None):
+    """Excel/CSV -> tabel. File Portal APBD -> satu tahun per file. Word/PDF -> teks saja."""
+    keu = pajak = None
+    teks, pesan = [], []
+    tahun_portal = tahun_portal or {}
+    brs_keu, brs_pajak = [], []
+    for f in berkas_list:
+        nama = f.name.lower()
+        try:
+            if nama.endswith((".xlsx", ".xls")):
+                akun = baca_portal_apbd(f.getvalue())
+                if akun is not None:
+                    th = tahun_portal.get(f.name)
+                    if th is None:
+                        pesan.append(f"{f.name}: pilih tahunnya dulu di bawah kotak unggah.")
+                        continue
+                    if any(b["Tahun"] == int(th) for b in brs_keu):
+                        pesan.append(f"{f.name}: tahun {th} sudah dipakai file lain, file ini dilewati.")
+                        continue
+                    k, p = apbd_ke_tabel(akun, th)
+                    brs_keu.append(k)
+                    brs_pajak.append(p)
+                    continue
+                for nm, df in pd.read_excel(f, sheet_name=None).items():
+                    df = rapikan(df)
+                    if "Jenis_Pajak" in df.columns:
+                        pajak = df
+                    elif "Tahun" in df.columns:
+                        keu = df
+            elif nama.endswith(".csv"):
+                df = rapikan(pd.read_csv(f, sep=None, engine="python"))
+                if "Jenis_Pajak" in df.columns:
+                    pajak = df
+                elif "Tahun" in df.columns:
+                    keu = df
+                else:
+                    pesan.append(f"{f.name}: kolom 'Tahun' tidak ditemukan.")
+            elif nama.endswith(".pdf"):
+                from pypdf import PdfReader
+                teks.append("\n".join((p.extract_text() or "") for p in PdfReader(f).pages))
+            elif nama.endswith(".docx"):
+                import docx
+                teks.append("\n".join(p.text for p in docx.Document(f).paragraphs))
+            else:
+                pesan.append(f"{f.name}: format belum didukung.")
+        except Exception as e:
+            pesan.append(f"{f.name}: gagal dibaca ({e}).")
+    if brs_keu:
+        keu = pd.DataFrame(brs_keu).sort_values("Tahun").reset_index(drop=True)
+        pajak = pd.DataFrame(brs_pajak).sort_values("Tahun").reset_index(drop=True)
+    return keu, pajak, "\n\n".join(teks), pesan
+
+
+def periksa_data(keu, pajak, sektor, th_awal, th_akhir, daftar_pajak):
+    """Pemeriksaan data: kolom lengkap, angka valid, periode tidak ganda, total tidak janggal."""
+    p = []
+    kurang = [c for c in KOLOM_KEU[sektor] if c not in keu.columns]
+    if kurang:
+        p.append(("error", "Kolom data keuangan belum lengkap: " + ", ".join(kurang)))
+    kurang = [c for c in KOLOM_PAJAK if c not in pajak.columns]
+    if kurang:
+        p.append(("error", "Kolom data pajak belum lengkap: " + ", ".join(kurang)))
+    if "Tahun" in keu.columns:
+        if keu["Tahun"].duplicated().any():
+            p.append(("error", "Ada tahun yang ganda di data keuangan."))
+        punya = set(pd.to_numeric(keu["Tahun"], errors="coerce").dropna().astype(int))
+        for th in range(int(th_awal), int(th_akhir) + 1):
+            if th not in punya:
+                p.append(("warning", f"Data {th} belum ada."))
+    for c in keu.columns:
+        if c != "Tahun" and pd.to_numeric(keu[c], errors="coerce").isna().any():
+            p.append(("warning", f"Kolom {c} berisi nilai kosong / bukan angka."))
+    if sektor == "Pemerintah Daerah" and {"PAD_Realisasi", "Total_Pendapatan"} <= set(keu.columns):
+        if (pd.to_numeric(keu["PAD_Realisasi"], errors="coerce")
+                > pd.to_numeric(keu["Total_Pendapatan"], errors="coerce")).any():
+            p.append(("warning", "PAD lebih besar dari total pendapatan. Mohon diperiksa."))
+    if sektor == "Swasta" and {"Total_Aset", "Total_Utang", "Ekuitas"} <= set(keu.columns):
+        selisih = (pd.to_numeric(keu["Total_Aset"], errors="coerce")
+                   - pd.to_numeric(keu["Total_Utang"], errors="coerce")
+                   - pd.to_numeric(keu["Ekuitas"], errors="coerce")).abs()
+        if (selisih > 0.01 * pd.to_numeric(keu["Total_Aset"], errors="coerce")).any():
+            p.append(("warning", "Total aset tidak sama dengan utang + ekuitas. Mohon diperiksa."))
+    if "Jenis_Pajak" in pajak.columns:
+        punya = set(pajak["Jenis_Pajak"].astype(str).str.strip().str.lower())
+        for j in daftar_pajak:
+            if j.strip().lower() not in punya:
+                p.append(("warning", f"Data untuk {j} belum ada."))
+    return p
+
+
+# --------------------------- RUMUS -----------------------------
+def kategori_rasio(nama, v):
+    if not ada(v):
+        return "–"
+    aturan = {
+        "Kemandirian keuangan daerah": [(25, "Rendah sekali"), (50, "Rendah"), (75, "Sedang"), (1e9, "Tinggi")],
+        "Derajat desentralisasi fiskal": [(10, "Sangat kurang"), (20, "Kurang"), (30, "Cukup"),
+                                         (40, "Sedang"), (50, "Baik"), (1e9, "Sangat baik")],
+        "Efektivitas PAD": [(60, "Tidak efektif"), (80, "Kurang efektif"), (90, "Cukup efektif"),
+                            (100, "Efektif"), (1e9, "Sangat efektif")],
+        "Efisiensi belanja": [(90, "Sangat hemat"), (100.0001, "Efisien"), (1e9, "Melebihi anggaran")],
+        "Pertumbuhan PAD": [(0, "Menurun"), (5, "Tumbuh rendah"), (1e9, "Tumbuh baik")],
+        "Current ratio": [(1, "Kurang"), (2, "Cukup"), (1e9, "Baik")],
+        "Quick ratio": [(0.8, "Kurang"), (1, "Cukup"), (1e9, "Baik")],
+        "Debt to equity": [(1, "Baik"), (2, "Cukup"), (1e9, "Tinggi")],
+        "Debt to asset": [(0.5, "Baik"), (0.7, "Cukup"), (1e9, "Tinggi")],
+        "ROA": [(2, "Rendah"), (5, "Cukup"), (1e9, "Baik")],
+        "ROE": [(5, "Rendah"), (15, "Cukup"), (1e9, "Baik")],
+        "Net profit margin": [(3, "Rendah"), (10, "Cukup"), (1e9, "Baik")],
+    }
+    if nama not in aturan:
+        return "–"
+    for batas, label in aturan[nama]:
+        if v < batas:
+            return label
+    return aturan[nama][-1][1]
+
+
+ARTI_RASIO = {
+    "Kemandirian keuangan daerah": ("PAD ÷ pendapatan transfer × 100", "%"),
+    "Derajat desentralisasi fiskal": ("PAD ÷ total pendapatan × 100", "%"),
+    "Efektivitas PAD": ("Realisasi PAD ÷ target PAD × 100", "%"),
+    "Efisiensi belanja": ("Realisasi belanja ÷ anggaran belanja × 100", "%"),
+    "Porsi belanja operasi": ("Belanja operasi ÷ realisasi belanja × 100", "%"),
+    "Porsi belanja modal": ("Belanja modal ÷ realisasi belanja × 100", "%"),
+    "Pertumbuhan PAD": ("(PAD tahun ini − PAD tahun lalu) ÷ PAD tahun lalu × 100", "%"),
+    "Current ratio": ("Aset lancar ÷ utang lancar", "x"),
+    "Quick ratio": ("(Aset lancar − persediaan) ÷ utang lancar", "x"),
+    "Debt to equity": ("Total utang ÷ ekuitas", "x"),
+    "Debt to asset": ("Total utang ÷ total aset", "x"),
+    "ROA": ("Laba bersih ÷ total aset × 100", "%"),
+    "ROE": ("Laba bersih ÷ ekuitas × 100", "%"),
+    "Net profit margin": ("Laba bersih ÷ penjualan × 100", "%"),
+    "Perputaran persediaan": ("HPP ÷ persediaan", "x"),
+    "Perputaran piutang": ("Penjualan ÷ piutang", "x"),
+}
+
+
+def hitung_rasio(keu, sektor):
+    hasil, pad_lalu = [], None
+    for _, r in keu.sort_values("Tahun").iterrows():
+        g = lambda c: pd.to_numeric(r.get(c), errors="coerce")
+        if sektor == "Pemerintah Daerah":
+            d = {
+                "Tahun": int(r["Tahun"]),
+                "Kemandirian keuangan daerah": bagi(g("PAD_Realisasi"), g("Pendapatan_Transfer")) * 100,
+                "Derajat desentralisasi fiskal": bagi(g("PAD_Realisasi"), g("Total_Pendapatan")) * 100,
+                "Efektivitas PAD": bagi(g("PAD_Realisasi"), g("PAD_Target")) * 100,
+                "Efisiensi belanja": bagi(g("Belanja_Realisasi"), g("Belanja_Anggaran")) * 100,
+                "Porsi belanja operasi": bagi(g("Belanja_Operasi"), g("Belanja_Realisasi")) * 100,
+                "Porsi belanja modal": bagi(g("Belanja_Modal"), g("Belanja_Realisasi")) * 100,
+                "Pertumbuhan PAD": (bagi(g("PAD_Realisasi"), pad_lalu) - 1) * 100 if pad_lalu else np.nan,
+            }
+            pad_lalu = g("PAD_Realisasi")
         else:
-            out["status"] = "Format tidak didukung"
-    except Exception as e:
-        out["status"] = f"Gagal dibaca: {e}"
+            d = {
+                "Tahun": int(r["Tahun"]),
+                "Current ratio": bagi(g("Aset_Lancar"), g("Utang_Lancar")),
+                "Quick ratio": bagi(g("Aset_Lancar") - g("Persediaan"), g("Utang_Lancar")),
+                "Debt to equity": bagi(g("Total_Utang"), g("Ekuitas")),
+                "Debt to asset": bagi(g("Total_Utang"), g("Total_Aset")),
+                "ROA": bagi(g("Laba_Bersih"), g("Total_Aset")) * 100,
+                "ROE": bagi(g("Laba_Bersih"), g("Ekuitas")) * 100,
+                "Net profit margin": bagi(g("Laba_Bersih"), g("Penjualan")) * 100,
+                "Perputaran persediaan": bagi(g("HPP"), g("Persediaan")),
+                "Perputaran piutang": bagi(g("Penjualan"), g("Piutang")),
+            }
+        hasil.append(d)
+    return pd.DataFrame(hasil)
+
+
+def cari_tarif(tarif, jenis, golongan, tahun):
+    """Riwayat tarif: dipakai versi terbaru yang 'Berlaku_Mulai'-nya <= tahun data."""
+    t = tarif.copy()
+    t["_j"] = t["Jenis_Pajak"].astype(str).str.strip().str.lower()
+    t["_g"] = t["Golongan"].fillna("").astype(str).str.strip().str.lower()
+    t["_m"] = pd.to_numeric(t["Berlaku_Mulai"], errors="coerce").fillna(0)
+    t["_t"] = pd.to_numeric(t["Tarif_Persen"], errors="coerce")
+    g = str(golongan or "").strip().lower()
+    t = t[(t["_j"] == str(jenis).strip().lower()) & (t["_m"] <= tahun) & t["_t"].notna()]
+    t = t[(t["_g"] == g) | (t["_g"] == "")]
+    if t.empty:
+        return np.nan
+    t = t.assign(_cocok=(t["_g"] == g).astype(int)).sort_values(["_cocok", "_m"])
+    return float(t.iloc[-1]["_t"])
+
+
+def hitung_pajak(pajak, tarif):
+    """Pajak = dasar pengenaan x tarif."""
+    df = pajak.copy()
+    for c in ["Dasar_Pengenaan", "Target", "Realisasi"]:
+        df[c] = pd.to_numeric(df[c], errors="coerce")
+    df["Tarif_Persen"] = [cari_tarif(tarif, r.Jenis_Pajak, r.Golongan, int(r.Tahun)) for r in df.itertuples()]
+    df["Pajak_Terhitung"] = df["Dasar_Pengenaan"] * df["Tarif_Persen"] / 100
+    df["Selisih_Realisasi"] = df["Realisasi"] - df["Pajak_Terhitung"]
+    df["Capaian_Target_Persen"] = df["Realisasi"] / df["Target"].replace(0, np.nan) * 100
+    return df
+
+
+def tingkat_risiko(skor, batas):
+    if not ada(skor):
+        return "–"
+    if skor >= batas["Kritis"]:
+        return "Kritis"
+    if skor >= batas["Tinggi"]:
+        return "Tinggi"
+    if skor >= batas["Sedang"]:
+        return "Sedang"
+    return "Rendah"
+
+
+WARNA_TINGKAT = {"Rendah": ("#D8F3E7", HIJAU), "Sedang": ("#FDEDC2", "#8A6100"),
+                 "Tinggi": ("#FBD9D6", MERAH), "Kritis": ("#E5534B", "#FFFFFF"), "–": ("#E6EAF2", ABU)}
+
+
+def hitung_risiko_tahun(th, keu, rasio, pj, sektor, bobot):
+    """Skor 0-100 per kategori (makin besar makin berisiko) + penjelasan sumber datanya."""
+    k = keu[keu["Tahun"] == th]
+    r = rasio[rasio["Tahun"] == th]
+    p = pj[pj["Tahun"] == th]
+    skor, sebab = {}, {}
+    if k.empty or r.empty:
+        return None
+    k, r = k.iloc[0], r.iloc[0]
+
+    # 1) Keuangan
+    if sektor == "Pemerintah Daerah":
+        gantung = bagi(k["Pendapatan_Transfer"], k["Total_Pendapatan"]) * 100
+        skor["Keuangan"] = batasi(gantung) if ada(gantung) else None
+        sebab["Keuangan"] = f"Ketergantungan pada dana transfer {pct(gantung)} dari total pendapatan."
+    else:
+        der, cr = r["Debt to equity"], r["Current ratio"]
+        if ada(der) and ada(cr):
+            skor["Keuangan"] = batasi(der * 25 + max(0, 1.5 - cr) * 40)
+        else:
+            skor["Keuangan"] = None
+        sebab["Keuangan"] = f"Debt to equity {angka(der)}x dan current ratio {angka(cr)}x."
+
+    # 2) Kepatuhan
+    if {"WP_Terdaftar", "WP_Patuh"} <= set(p.columns) and pd.to_numeric(p["WP_Terdaftar"], errors="coerce").sum() > 0:
+        patuh = bagi(pd.to_numeric(p["WP_Patuh"], errors="coerce").sum(),
+                     pd.to_numeric(p["WP_Terdaftar"], errors="coerce").sum()) * 100
+        skor["Kepatuhan"] = batasi(100 - patuh)
+        sebab["Kepatuhan"] = f"Wajib pajak patuh {pct(patuh)} dari yang terdaftar."
+    elif p["Pajak_Terhitung"].notna().any():
+        bayar = bagi(p.loc[p["Pajak_Terhitung"].notna(), "Realisasi"].sum(), p["Pajak_Terhitung"].sum()) * 100
+        skor["Kepatuhan"] = batasi(100 - bayar)
+        sebab["Kepatuhan"] = f"Pajak yang dibayar {pct(bayar)} dari pajak terhitung."
+    elif not p.empty and p["Target"].sum() > 0:
+        capai = bagi(p["Realisasi"].sum(), p["Target"].sum()) * 100
+        skor["Kepatuhan"] = batasi(100 - capai)
+        sebab["Kepatuhan"] = f"Realisasi pajak {pct(capai)} dari target (tarif belum diisi)."
+    else:
+        skor["Kepatuhan"], sebab["Kepatuhan"] = None, "Data pajak belum tersedia."
+
+    # 3) Operasional
+    if sektor == "Pemerintah Daerah":
+        ef, serap = r["Efektivitas PAD"], r["Efisiensi belanja"]
+        if ada(ef) and ada(serap):
+            skor["Operasional"] = batasi(max(0, 100 - ef) * 3 + abs(100 - serap) * 2)
+        else:
+            skor["Operasional"] = None
+        sebab["Operasional"] = f"Target PAD tercapai {pct(ef)} dan serapan belanja {pct(serap)}."
+    else:
+        npm = r["Net profit margin"]
+        skor["Operasional"] = batasi(50 - npm * 2.5) if ada(npm) else None
+        sebab["Operasional"] = f"Net profit margin {pct(npm)}."
+
+    # 4) Indikasi fraud (hanya indikasi, bukan kesimpulan)
+    if p["Pajak_Terhitung"].notna().any():
+        q = p[p["Pajak_Terhitung"].notna() & (p["Pajak_Terhitung"] != 0)]
+        gap = (q["Selisih_Realisasi"].abs() / q["Pajak_Terhitung"]).mean() * 100
+        skor["Indikasi Fraud"] = batasi(gap * 2)
+        sebab["Indikasi Fraud"] = (f"Rata-rata selisih realisasi dengan pajak terhitung {pct(gap)}. "
+                                   "Ini indikasi yang perlu ditinjau, bukan bukti fraud.")
+    elif not p.empty and p["Target"].sum() > 0:
+        gap = ((p["Realisasi"] - p["Target"]).abs() / p["Target"].replace(0, np.nan)).mean() * 100
+        skor["Indikasi Fraud"] = batasi(gap * 2)
+        sebab["Indikasi Fraud"] = (f"Rata-rata selisih realisasi dengan target {pct(gap)} (tarif belum diisi). "
+                                   "Ini indikasi yang perlu ditinjau, bukan bukti fraud.")
+    else:
+        skor["Indikasi Fraud"], sebab["Indikasi Fraud"] = None, "Data pajak belum tersedia."
+
+    dipakai = {c: s for c, s in skor.items() if s is not None}
+    total_bobot = sum(bobot[c] for c in dipakai)
+    total = sum(dipakai[c] * bobot[c] for c in dipakai) / total_bobot if total_bobot else np.nan
+    return {"Tahun": th, "Skor": total, "Kategori": skor, "Sebab": sebab}
+
+
+def buat_prediksi(tahun, nilai, n=1, metode="Garis tren"):
+    """Prediksi sederhana. Butuh minimal 3 tahun data."""
+    x, y = np.array(tahun, dtype=float), np.array(nilai, dtype=float)
+    ok = ~np.isnan(y)
+    x, y = x[ok], y[ok]
+    if len(x) < 3:
+        return None
+    th_baru = [int(x[-1]) + i for i in range(1, n + 1)]
+    if metode == "Garis tren":
+        a, b = np.polyfit(x, y, 1)
+        return th_baru, [float(a * t + b) for t in th_baru]
+    g = float(np.mean(y[1:] / y[:-1] - 1))
+    return th_baru, [float(y[-1] * (1 + g) ** i) for i in range(1, n + 1)]
+
+
+def buat_rekomendasi(h):
+    if not h["risiko"]:
+        return ["Lengkapi data terlebih dahulu agar rekomendasi bisa disusun."]
+    akhir = h["risiko"][-1]
+    urut = sorted([(s, c) for c, s in akhir["Kategori"].items() if s is not None], reverse=True)
+    pemda = h["sektor"] == "Pemerintah Daerah"
+    saran = {
+        "Keuangan": ("Tingkatkan PAD dan kurangi ketergantungan pada dana transfer melalui perluasan basis pajak daerah."
+                     if pemda else "Turunkan porsi utang dan jaga likuiditas agar kewajiban jangka pendek aman."),
+        "Kepatuhan": ("Tingkatkan kepatuhan wajib pajak melalui digitalisasi layanan, pendataan ulang, dan penagihan aktif."
+                      if pemda else "Rekonsiliasi pajak terutang dengan pembayaran dan pelaporan agar tidak kurang bayar."),
+        "Operasional": ("Perkuat pengendalian internal serta pantau realisasi PAD dan belanja secara berkala."
+                        if pemda else "Perbaiki efisiensi biaya untuk menaikkan margin laba."),
+        "Indikasi Fraud": "Tinjau selisih antara pajak yang seharusnya dengan realisasi per golongan, dimulai dari selisih terbesar.",
+    }
+    out = [f"{saran[c]} (risiko {c.lower()}: {angka(s, 1)})" for s, c in urut[:3]]
+    if h["tarif_kosong"]:
+        out.append("Isi tarif pajak sesuai aturan yang berlaku agar perhitungan pajak dan simulasi dapat dijalankan.")
     return out
 
-def to_number(v):
-    if pd.isna(v): return np.nan
-    if isinstance(v, (int, float, np.number)): return float(v)
-    s = str(v).replace("Rp", "").replace(" ", "").replace(".", "").replace(",", ".")
-    try: return float(s)
-    except: return np.nan
 
-def find_value(tables, keys):
-    """Cari baris yang labelnya memuat salah satu kata kunci, ambil angka pertama."""
-    for df in tables:
-        for _, r in df.iterrows():
-            label = " ".join(str(x).lower() for x in r.values[:2])
-            if any(k in label for k in keys):
-                for x in r.values[1:]:
-                    n = to_number(x)
-                    if not np.isnan(n): return n
-    return None
+# ------------------------- GRAFIK ------------------------------
+def tata(fig, tinggi=260):
+    fig.update_layout(height=tinggi, margin=dict(l=10, r=10, t=30, b=10), separators=",.",
+                      paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                      font=dict(color=NAVY, size=13), legend=dict(orientation="h", y=-0.2))
+    fig.update_xaxes(type="category", showgrid=False)
+    fig.update_yaxes(gridcolor="#E6ECF7", zeroline=False)
+    return fig
 
-UPLOAD_TYPES = ["xlsx", "xls", "csv", "pdf", "docx", "png", "jpg", "jpeg", "webp"]
 
-def show_preview(info):
-    st.caption(f"**{info['nama']}** · {info['jenis']} · status: **{info['status']}**")
-    if info["gambar"]: st.image(info["gambar"], width=320)
-    for i, t in enumerate(info["tabel"][:3]): st.dataframe(t, width="stretch", key=f"pv{info['nama']}{i}")
-    if info["teks"] and not info["tabel"]:
-        with st.expander("Lihat teks"): st.text(info["teks"][:3000])
+def gambar(fig, key):
+    st.plotly_chart(fig, width="stretch", key=key, config={"displayModeBar": False})
 
-# ------------------------------------------------------------------ AI
-SYSTEM = ("Kamu RISKOVA AI, asisten analisis keuangan, pajak daerah, risiko, dan perbandingan daerah di Indonesia. "
-          "Jawab dalam Bahasa Indonesia sederhana. Struktur: Temuan, Penyebab, Solusi (dengan perkiraan dampak), Asumsi. "
-          "Format angka Indonesia (Rp351.000.000.000, 18,4%). Jika data tidak ada, katakan data belum tersedia; jangan mengarang. "
-          "Jangan menyimpulkan fraud tanpa bukti; tulis sebagai indikasi yang perlu ditinjau. Hasil adalah alat bantu, bukan pengganti audit.")
 
-def api_key():
-    try: k = st.secrets.get("OPENAI_API_KEY")
-    except Exception: k = None
-    return k or os.getenv("OPENAI_API_KEY") or st.session_state.get("api_key_input")
+def grafik_gauge(skor, batas):
+    fig = go.Figure(go.Indicator(
+        mode="gauge", value=skor if ada(skor) else 0,
+        gauge=dict(axis=dict(range=[0, 100], visible=False), bar=dict(color="rgba(0,0,0,0)"),
+                   borderwidth=0,
+                   threshold=dict(line=dict(color=NAVY, width=6), thickness=1, value=skor if ada(skor) else 0),
+                   steps=[dict(range=[0, batas["Sedang"]], color=HIJAU),
+                          dict(range=[batas["Sedang"], batas["Tinggi"]], color=KUNING),
+                          dict(range=[batas["Tinggi"], 100], color=MERAH)])))
+    fig.update_layout(height=150, margin=dict(l=15, r=15, t=10, b=0), paper_bgcolor="rgba(0,0,0,0)")
+    return fig
 
-def ask_ai(messages, images=None):
-    key = api_key()
-    if not key:
-        return "⚠️ AI belum aktif. Isi kunci API OpenAI di menu **Pengaturan** (atau OPENAI_API_KEY). Angka di halaman tetap dihitung sistem."
+
+def grafik_garis(x, y, nama, akhiran="", x2=None, y2=None, tinggi=230):
+    fig = go.Figure(go.Scatter(x=[str(i) for i in x], y=y, mode="lines+markers+text", name=nama,
+                               text=[angka(v, 1) + akhiran if ada(v) else "" for v in y],
+                               textposition="top center", cliponaxis=False, line=dict(color=BIRU, width=3)))
+    if x2:
+        fig.add_trace(go.Scatter(x=[str(x[-1])] + [str(i) for i in x2], y=[y[-1]] + list(y2),
+                                 mode="lines+markers", name="Prediksi (perkiraan)",
+                                 line=dict(color=KUNING, width=3, dash="dash")))
+    return tata(fig, tinggi)
+
+
+def grafik_batang(x, seri, tinggi=300, teks=None, rupiah=True):
+    fig = go.Figure()
+    if rupiah:                                   # tampilkan dalam Rp miliar
+        seri = {k: np.array(v, dtype=float) / 1e9 for k, v in seri.items()}
+    warna = [BIRU_MUDA, BIRU, HIJAU, KUNING]
+    for i, (nama, y) in enumerate(seri.items()):
+        fig.add_trace(go.Bar(x=[str(v) for v in x], y=y, name=nama, marker_color=warna[i % 4],
+                             text=teks if teks is not None else None, textposition="outside"))
+    fig.update_layout(barmode="group", showlegend=len(seri) > 1)
+    fig = tata(fig, tinggi)
+    if rupiah:
+        fig.update_yaxes(title_text="Rp miliar", tickformat=",.0f")
+    return fig
+
+
+def grafik_donut(label, nilai, tengah="", warna=None, tinggi=210):
+    fig = go.Figure(go.Pie(labels=label, values=nilai, hole=0.68, sort=False, textinfo="none",
+                           marker=dict(colors=warna or [BIRU, BIRU_MUDA, HIJAU, KUNING, MERAH, ABU])))
+    fig.update_layout(height=tinggi, margin=dict(l=5, r=5, t=5, b=5), showlegend=warna is None,
+                      paper_bgcolor="rgba(0,0,0,0)", legend=dict(orientation="h", y=-0.1),
+                      annotations=[dict(text=f"<b>{tengah}</b>", showarrow=False,
+                                        font=dict(size=22, color=NAVY))])
+    return fig
+
+
+def pil(teks, tingkat=None):
+    bg, fg = WARNA_TINGKAT.get(tingkat or teks, ("#D8F3E7", HIJAU))
+    return f"<span class='rk-pill' style='background:{bg};color:{fg}'>{teks}</span>"
+
+
+def kartu(key, judul=None, sub=None):
+    c = st.container(key=f"kartu_{key}")
+    if judul:
+        c.markdown(f"<div class='rk-title'>{judul}</div>" + (f"<div class='rk-sub'>{sub}</div>" if sub else ""),
+                   unsafe_allow_html=True)
+    return c
+
+
+# ---------------------------- AI -------------------------------
+def konteks_ai(h):
+    b = [f"Sektor: {h['sektor']}", f"Nama: {h['nama'] or '(belum diisi)'}",
+         f"Periode: {h['th_awal']}–{h['th_akhir']}",
+         f"Sumber data: {'DATA CONTOH (ilustrasi, bukan data resmi)' if ss.data_contoh else 'data unggahan pengguna'}",
+         "", "RASIO KEUANGAN PER TAHUN:"]
+    for _, r in h["rasio"].iterrows():
+        isi = "; ".join(f"{c}={angka(r[c])}{ARTI_RASIO[c][1]} ({kategori_rasio(c, r[c])})"
+                        for c in h["rasio"].columns if c != "Tahun")
+        b.append(f"- {int(r['Tahun'])}: {isi}")
+    b.append("\nDATA KEUANGAN (Rp):")
+    b.append(h["keu"].to_csv(index=False))
+    b.append("PAJAK (Rp; Pajak_Terhitung = Dasar_Pengenaan x Tarif_Persen; kosong = tarif belum diisi):")
+    b.append(h["pj"][["Tahun", "Jenis_Pajak", "Golongan", "Dasar_Pengenaan", "Tarif_Persen",
+                      "Pajak_Terhitung", "Target", "Realisasi"]].to_csv(index=False))
+    b.append("RISIKO (skor 0-100, makin besar makin berisiko):")
+    for r in h["risiko"]:
+        b.append(f"- {r['Tahun']}: total {angka(r['Skor'], 1)} ({tingkat_risiko(r['Skor'], ss.batas)}); "
+                 + "; ".join(f"{c}={angka(s, 1) if s is not None else 'data belum tersedia'}"
+                             for c, s in r["Kategori"].items()))
+    if h["risiko"]:
+        b.append("Penyebab tahun terakhir: " + " | ".join(f"{c}: {s}" for c, s in h["risiko"][-1]["Sebab"].items()))
+    b.append(f"Bobot risiko: {ss.bobot}")
+    b.append(f"Kepatuhan wajib pajak tahun terakhir: {pct(h['kepatuhan'])}")
+    if h["prediksi"]:
+        b.append(f"Prediksi {h['label_utama']} {h['prediksi'][0][0]}: {rp(h['prediksi'][1][0])} "
+                 "(garis tren linear, bukan jaminan)")
+    b.append("Rekomendasi sistem: " + " | ".join(h["rekomendasi"]))
+    if ss.dokumen:
+        b.append("\nTEKS DOKUMEN LAMPIRAN (belum dikonfirmasi pengguna, jangan dianggap angka resmi):\n"
+                 + ss.dokumen[:6000])
+    return "\n".join(b)
+
+
+ATURAN_AI = """Kamu adalah RISKOVA AI, asisten analis keuangan, pajak, dan risiko untuk pemerintah daerah dan swasta di Indonesia.
+Aturan wajib:
+1. Semua angka sudah dihitung oleh sistem dan ada di bagian DATA. Pakai angka itu apa adanya. Jangan menghitung ulang dengan hasil berbeda dan jangan mengarang angka.
+2. Jika data yang ditanyakan tidak ada, katakan dengan jelas bahwa datanya belum tersedia.
+3. Jangan menyebut tarif pajak sebagai fakta bila pengguna belum mengisinya; minta pengguna mengisi dari Perda / aturan yang berlaku.
+4. Jangan menyimpulkan adanya fraud. Tulis sebagai indikasi yang perlu ditinjau.
+5. Sebutkan asumsi dan keterbatasan data bila relevan. Prediksi bukan jaminan.
+6. Jawab dalam bahasa Indonesia yang sederhana, ringkas, dan terstruktur. Boleh memakai tabel markdown.
+7. Ingatkan bahwa hasil adalah alat bantu, bukan pengganti audit atau konsultasi pajak, bila pengguna akan memakainya untuk keputusan resmi."""
+
+
+def tanya_ai(pertanyaan, h):
+    kunci = kunci_api()
+    if not kunci:
+        return ("Kunci API Groq belum diisi. Buka menu **Pengaturan** lalu isi kunci API Groq, "
+                "atau simpan `GROQ_API_KEY` di Streamlit Secrets.")
     try:
-        from openai import OpenAI
-        client = OpenAI(api_key=key)
-        msgs = [{"role": "system", "content": SYSTEM}] + messages
-        if images:
-            content = [{"type": "text", "text": msgs[-1]["content"]}]
-            for img in images:
-                content.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(img).decode()}})
-            msgs[-1] = {"role": "user", "content": content}
-        r = client.chat.completions.create(model=st.session_state.model, messages=msgs, temperature=0.3)
-        return r.choices[0].message.content
+        from groq import Groq
+        pesan = [{"role": "system", "content": ATURAN_AI + "\n\n===== DATA =====\n" + konteks_ai(h)}]
+        pesan += [{"role": m["role"], "content": m["content"]} for m in ss.chat[-8:]]
+        pesan.append({"role": "user", "content": pertanyaan})
+        jawab = Groq(api_key=kunci).chat.completions.create(
+            model=ss.model, messages=pesan, temperature=0.2, max_tokens=1500)
+        return jawab.choices[0].message.content
     except Exception as e:
-        return f"⚠️ AI gagal menjawab: {e}"
+        return f"Maaf, AI belum bisa menjawab. Pesan dari Groq: {e}"
 
-# ------------------------------------------------------------------ STATE
-HIST_FILE = "riwayat_chat.json"
-def load_hist():
-    if os.path.exists(HIST_FILE):
-        try: return json.load(open(HIST_FILE, encoding="utf-8"))
-        except Exception: pass
-    return {}
-def save_hist():
-    json.dump(st.session_state.chats, open(HIST_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
-def init():
-    ss = st.session_state
-    if "ready" in ss: return
-    ss.ready = True
-    ss.sektor = "Pemerintah Daerah"; ss.entitas = "Kabupaten Contoh"; ss.periode = (2022, 2024)
-    ss.model = "gpt-4o-mini"
-    ss.chats = load_hist(); ss.chat_id = None
-    ss.keu = pd.DataFrame({"Tahun": [2022, 2023, 2024], "Target PAD": [420000, 405000, 381000],
-                           "Realisasi PAD": [412000, 389000, 351000], "Transfer pusat": [1850000, 1880000, 1908000],
-                           "Lain-lain": [140000, 142000, 145000]})
-    ss.swasta = pd.DataFrame({"Tahun": [2023, 2024], "Aset lancar": [5200, 5600], "Utang lancar": [3100, 3500],
-                              "Total aset": [15000, 16200], "Total utang": [8200, 9100], "Ekuitas": [6800, 7100],
-                              "Penjualan": [12000, 12600], "Laba bersih": [900, 760]})
-    ss.tarif = pd.DataFrame({"Jenis pajak": ["Hotel", "Restoran", "Hiburan", "Parkir"],
-                             "Golongan": ["Umum", "Umum", "Bioskop / lainnya", "Umum"],
-                             "Tarif (%)": [10.0, 10.0, 15.0, 10.0], "Batas HKPD (%)": [10.0, 10.0, 10.0, 10.0],
-                             "Sumber aturan": ["Perda No. ... Tahun ..."] * 4, "Berlaku sejak": ["2024-01-01"] * 4})
-    ss.pajak = pd.DataFrame({"Jenis pajak": ["Hotel", "Restoran", "Hiburan", "Parkir"],
-                             "Dasar pengenaan": [620000, 700000, 200000, 180000],
-                             "Realisasi": [48000, 66000, 22000, 17000], "Target": [55000, 68000, 26000, 17500]})
-    ss.bobot = {"Keuangan": 35, "Kepatuhan": 28, "Operasional": 22, "Indikasi fraud": 15}
-    ss.risiko = pd.DataFrame({"Kategori": list(ss.bobot), "Skor": [80, 76, 66, 58],
-                              "Data penyebab": ["PAD turun 2 tahun, kemandirian rendah", "Capaian pajak hotel & hiburan rendah",
-                                                "Pencatatan realisasi masih manual", "Selisih data realisasi perlu ditinjau"]})
-    ss.tren = pd.DataFrame({"Tahun": [2022, 2023, 2024], "Skor": [60.3, 65.8, 72.5]})
-    ss.register = pd.DataFrame({"Kode": ["R1", "R2", "R3"], "Risiko": ["Penerimaan hotel turun", "Selisih data realisasi", "Pencatatan manual"],
-                                "Kemungkinan (1-5)": [4, 3, 4], "Dampak (1-5)": [5, 4, 3]})
-    ss.batas_risiko = [40, 75, 90]
-    ss.daerah = ["Kab. Contoh A", "Kab. Contoh B"]
-    ss.banding = {
-        "Kab. Contoh A": pd.DataFrame({"Tahun": [2022, 2023, 2024], "Target PAD": [420000, 405000, 381000], "Realisasi PAD": [412000, 389000, 351000],
-                                       "Transfer pusat": [1850000, 1880000, 1908000], "Skor risiko": [60.3, 65.8, 72.5], "Status": ["Terbaca"] * 3}),
-        "Kab. Contoh B": pd.DataFrame({"Tahun": [2022, 2023, 2024], "Target PAD": [320000, 335000, 361000], "Realisasi PAD": [318000, 330000, 352000],
-                                       "Transfer pusat": [1500000, 1540000, 1560000], "Skor risiko": [52.0, 50.1, 48.0], "Status": ["Terbaca"] * 3}),
-    }
-    ss.hasil = {}  # teks AI per modul untuk laporan
-init()
-ss = st.session_state
+def kirim_pertanyaan(teks, h):
+    teks = (teks or "").strip()
+    if not teks:
+        return
+    with st.spinner("RISKOVA AI sedang menyusun jawaban..."):
+        jawab = tanya_ai(teks, h)
+    ss.chat.append({"role": "user", "content": teks})
+    ss.chat.append({"role": "assistant", "content": jawab})
+    st.rerun()
 
-# ------------------------------------------------------------------ SIDEBAR
+
+def kolom_input(key, h):
+    with st.form(f"form_{key}", clear_on_submit=True, border=True):
+        a, b = st.columns([7, 1], vertical_alignment="bottom")
+        teks = a.text_input("Pertanyaan", placeholder="Tanyakan analisis apa saja...",
+                            label_visibility="collapsed")
+        kirim = b.form_submit_button("Kirim", width="stretch")
+    st.caption("Lampirkan file lewat **Unggah data** di panel kanan (Excel / CSV / Word / PDF).")
+    if kirim:
+        kirim_pertanyaan(teks, h)
+
+
+# ------------------------- LAPORAN -----------------------------
+def tabel_rasio_tampil(h):
+    if h["rasio"].empty:
+        return pd.DataFrame()
+    akhir = h["rasio"].iloc[-1]
+    return pd.DataFrame([{"Rasio": c, "Nilai": angka(akhir[c]) + ARTI_RASIO[c][1],
+                          "Kategori": kategori_rasio(c, akhir[c]), "Rumus": ARTI_RASIO[c][0]}
+                         for c in h["rasio"].columns if c != "Tahun"])
+
+
+def tabel_risiko(h):
+    return pd.DataFrame([{"Tahun": r["Tahun"], "Skor total": r["Skor"],
+                          "Tingkat": tingkat_risiko(r["Skor"], ss.batas), **r["Kategori"]} for r in h["risiko"]])
+
+
+def parameter(h):
+    return {"Aplikasi": "RISKOVA AI", "Tanggal": dt.datetime.now().strftime("%d-%m-%Y %H:%M"),
+            "Sektor": h["sektor"], "Nama": h["nama"], "Periode": f"{h['th_awal']}-{h['th_akhir']}",
+            "Jenis pajak": ", ".join(h["daftar_pajak"]),
+            "Sumber data": "Data contoh (ilustrasi)" if ss.data_contoh else "Data unggahan pengguna",
+            "Bobot risiko": json.dumps(ss.bobot), "Batas tingkat risiko": json.dumps(ss.batas),
+            "Metode prediksi": "Garis tren linear", "Catatan": CATATAN_AI}
+
+
+def laporan_excel(h):
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        pd.DataFrame(list(parameter(h).items()), columns=["Parameter", "Nilai"]).to_excel(w, sheet_name="Parameter", index=False)
+        h["rasio"].to_excel(w, sheet_name="Rasio Keuangan", index=False)
+        h["pj"].to_excel(w, sheet_name="Pajak", index=False)
+        ss.tarif.to_excel(w, sheet_name="Tarif", index=False)
+        tabel_risiko(h).to_excel(w, sheet_name="Risiko", index=False)
+        if h["prediksi"]:
+            pd.DataFrame({"Tahun": h["prediksi"][0], f"Prediksi {h['label_utama']}": h["prediksi"][1]}
+                         ).to_excel(w, sheet_name="Prediksi", index=False)
+        pd.DataFrame({"Rekomendasi": h["rekomendasi"]}).to_excel(w, sheet_name="Rekomendasi", index=False)
+    return buf.getvalue()
+
+
+def laporan_pdf(h):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from fpdf import FPDF
+
+    def t(s):
+        s = str(s).replace("–", "-").replace("×", "x").replace("÷", "/").replace("−", "-").replace("•", "-")
+        return s.encode("latin-1", "replace").decode("latin-1")
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(True, 15)
+    pdf.add_page()
+    L = dict(new_x="LMARGIN", new_y="NEXT")
+
+    def judul(s):
+        pdf.ln(3)
+        pdf.set_font("Helvetica", "B", 13)
+        pdf.set_text_color(20, 39, 78)
+        pdf.cell(0, 8, t(s), **L)
+        pdf.set_font("Helvetica", "", 10)
+        pdf.set_text_color(40, 40, 40)
+
+    def tabel(df, lebar):
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.set_fill_color(228, 236, 252)
+        for c, w in zip(df.columns, lebar):
+            pdf.cell(w, 7, t(c), border=1, fill=True)
+        pdf.ln()
+        pdf.set_font("Helvetica", "", 9)
+        for _, r in df.iterrows():
+            for c, w in zip(df.columns, lebar):
+                pdf.cell(w, 6.5, t(r[c])[: int(w / 1.75)], border=1)
+            pdf.ln()
+
+    pdf.set_font("Helvetica", "B", 18)
+    pdf.set_text_color(20, 39, 78)
+    pdf.cell(0, 10, "RISKOVA AI - Laporan Analisis", **L)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(40, 40, 40)
+    for k, v in list(parameter(h).items())[1:7]:
+        pdf.cell(0, 5.5, t(f"{k}: {v}"), **L)
+
+    judul("Ringkasan")
+    pdf.multi_cell(0, 5.5, t(h["kesimpulan"]), **L)
+    pdf.multi_cell(0, 5.5, t(f"{h['label_utama']} tahun terakhir: {rp(h['nilai_utama'])}. "
+                             f"Kepatuhan wajib pajak: {pct(h['kepatuhan'])}."), **L)
+
+    judul("Rasio keuangan (tahun terakhir)")
+    tr = tabel_rasio_tampil(h)
+    if not tr.empty:
+        tabel(tr[["Rasio", "Nilai", "Kategori", "Rumus"]], [52, 24, 30, 84])
+
+    judul("Risiko per tahun")
+    ri = tabel_risiko(h)
+    if not ri.empty:
+        ri = ri.copy()
+        for c in ri.columns:
+            if c not in ("Tahun", "Tingkat"):
+                ri[c] = ri[c].map(lambda v: angka(v, 1) if ada(v) else "-")
+        tabel(ri, [18, 26, 22, 28, 28, 28, 34])
+        pdf.ln(2)
+        for c, s in h["risiko"][-1]["Sebab"].items():
+            pdf.multi_cell(0, 5, t(f"- {c}: {s}"), **L)
+
+    # Grafik
+    fig, ax = plt.subplots(1, 2, figsize=(9, 3))
+    tot = h["pj"].groupby("Tahun")["Realisasi"].sum()
+    ax[0].bar([str(i) for i in tot.index], tot.values / 1e9, color="#2F5FD0")
+    ax[0].set_title("Realisasi pajak (Rp miliar)", fontsize=10)
+    if h["risiko"]:
+        ax[1].plot([str(r["Tahun"]) for r in h["risiko"]], [r["Skor"] for r in h["risiko"]],
+                   marker="o", color="#14274E")
+    ax[1].set_title("Tren skor risiko", fontsize=10)
+    for a in ax:
+        a.spines[["top", "right"]].set_visible(False)
+    gbr = io.BytesIO()
+    fig.tight_layout()
+    fig.savefig(gbr, format="png", dpi=150)
+    plt.close(fig)
+    gbr.seek(0)
+    judul("Grafik")
+    pdf.image(gbr, w=185)
+
+    judul("Pajak (tahun terakhir)")
+    pa = h["pj"][h["pj"]["Tahun"] == h["pj"]["Tahun"].max()] if not h["pj"].empty else h["pj"]
+    if not pa.empty:
+        pa = pd.DataFrame({"Jenis pajak": pa["Jenis_Pajak"], "Golongan": pa["Golongan"],
+                           "Tarif": pa["Tarif_Persen"].map(lambda v: pct(v, 2) if ada(v) else "belum diisi"),
+                           "Terhitung": pa["Pajak_Terhitung"].map(rp), "Realisasi": pa["Realisasi"].map(rp)})
+        tabel(pa, [38, 40, 24, 44, 44])
+
+    judul("Rekomendasi")
+    for i, r in enumerate(h["rekomendasi"], 1):
+        pdf.multi_cell(0, 5.5, t(f"{i}. {r}"), **L)
+
+    judul("Asumsi dan catatan")
+    for s in ["Angka dihitung oleh sistem dengan rumus yang tertulis; AI hanya menjelaskan.",
+              "Tarif pajak diisi pengguna dari aturan yang berlaku. Pajak = dasar pengenaan x tarif.",
+              "Prediksi memakai garis tren linear dan bukan jaminan.",
+              "Temuan risiko fraud adalah indikasi yang perlu ditinjau, bukan kesimpulan.",
+              "Hasil perhitungan pajak perlu ditinjau pengguna atau tenaga pajak sebelum dipakai resmi.",
+              CATATAN_AI]:
+        pdf.multi_cell(0, 5, t("- " + s), **L)
+    return bytes(pdf.output())
+
+
+def template_excel(sektor):
+    keu, pajak = contoh_data(sektor)
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        keu.to_excel(w, sheet_name="Keuangan", index=False)
+        pajak.to_excel(w, sheet_name="Pajak", index=False)
+    return buf.getvalue()
+
+
+# ==============================================================
+#                         TAMPILAN
+# ==============================================================
 with st.sidebar:
-    st.markdown('<p class="brand">RISKOVA AI</p><p class="tag">Dari angka ke keputusan</p>', unsafe_allow_html=True)
-    menu = st.radio("Menu", ["Chat AI", "Analisis Keuangan", "Analisis Pajak", "Analisis Risiko", "Perbandingan", "Laporan", "Pengaturan"],
-                    label_visibility="collapsed")
-    st.divider()
-    ss.sektor = st.selectbox("Sektor", ["Pemerintah Daerah", "Swasta"], index=0 if ss.sektor == "Pemerintah Daerah" else 1)
-    ss.entitas = st.text_input("Nama daerah / perusahaan", ss.entitas)
-    st.caption("Angka contoh. Hasil adalah alat bantu, bukan pengganti audit atau konsultasi pajak.")
+    st.markdown("<div class='rk-logo'><div style='font-size:30px'>🛡️</div>"
+                "<div><div class='nm'>RISKOVA AI</div><div class='sb'>Risiko · Pajak · Keuangan</div></div></div>",
+                unsafe_allow_html=True)
+    menu = st.radio("Menu", MENU, label_visibility="collapsed", key="menu")
 
-def header(title, badge=None):
-    c1, c2 = st.columns([5, 1])
-    c1.markdown(f"## {ss.entitas} | {title}")
-    c2.markdown(f'<div style="text-align:right;margin-top:18px">{pill(badge or f"{ss.periode[0]}–{ss.periode[1]}", "mid")}</div>', unsafe_allow_html=True)
+kiri, kanan = st.columns([3.1, 1.15], gap="medium")
 
-def ai_box(key, prompt_text, ctx):
-    if st.button("🤖 Minta penjelasan AI", key=f"btn_{key}"):
-        with st.spinner("AI sedang menganalisis..."):
-            ss.hasil[key] = ask_ai([{"role": "user", "content": f"{prompt_text}\n\nDATA (dihitung sistem):\n{ctx}"}])
-    if key in ss.hasil:
-        st.markdown(f'<div class="ai">{ss.hasil[key]}</div>', unsafe_allow_html=True)
-
-def upload_box(key, label="Unggah data (Excel, CSV, PDF, Word, atau foto)"):
-    files = st.file_uploader(label, type=UPLOAD_TYPES, accept_multiple_files=True, key=key)
-    infos = [read_file(f) for f in files] if files else []
-    for i in infos:
-        with st.expander(f"📄 {i['nama']} — {i['status']}"): show_preview(i)
-    return infos
-
-# ================================================================== CHAT AI
-if menu == "Chat AI":
-    st.markdown("## Chat AI")
-    left, right = st.columns([1, 3])
-    with left:
-        st.markdown("**Riwayat chat**")
-        if st.button("➕ Chat baru", width="stretch"):
-            ss.chat_id = None; st.rerun()
-        today = dt.date.today()
-        groups = {"Hari ini": [], "Kemarin": [], "7 hari terakhir": [], "Lebih lama": []}
-        for cid, c in sorted(ss.chats.items(), key=lambda x: x[1]["waktu"], reverse=True):
-            d = dt.date.fromisoformat(c["waktu"][:10]); diff = (today - d).days
-            g = "Hari ini" if diff == 0 else "Kemarin" if diff == 1 else "7 hari terakhir" if diff < 7 else "Lebih lama"
-            groups[g].append((cid, c))
-        for g, items in groups.items():
-            if items:
-                st.caption(g)
-                for cid, c in items:
-                    a, b = st.columns([5, 1])
-                    if a.button(c["judul"][:32], key=f"open{cid}", width="stretch"):
-                        ss.chat_id = cid; st.rerun()
-                    if b.button("🗑", key=f"del{cid}"):
-                        del ss.chats[cid]; save_hist()
-                        if ss.chat_id == cid: ss.chat_id = None
-                        st.rerun()
-    with right:
-        chat = ss.chats.get(ss.chat_id, {"pesan": []})
-        if not chat["pesan"]:
-            st.info('Tanya dengan bahasa biasa, contoh: "Kenapa PAD turun?" atau "Bandingkan target dan realisasi tiga tahun." '
-                    "Lampirkan Excel, CSV, PDF, Word, atau foto bila perlu.")
-        for m in chat["pesan"]:
-            with st.chat_message(m["role"], avatar="🧑" if m["role"] == "user" else "📊"):
-                st.markdown(m["content"])
-                if m.get("lampiran"): st.caption("📎 " + ", ".join(m["lampiran"]))
-        files = st.file_uploader("Lampirkan file atau foto", type=UPLOAD_TYPES, accept_multiple_files=True, key=f"chatup{ss.chat_id}")
-        q = st.chat_input("Ketik pertanyaan...")
-        if q:
-            infos = [read_file(f) for f in files] if files else []
-            ctx = "".join(f"\n\n[Lampiran {i['nama']} ({i['jenis']})]\n{i['teks'][:15000]}" for i in infos if i["teks"])
-            imgs = [i["gambar"] for i in infos if i["gambar"]]
-            if ss.chat_id is None:
-                ss.chat_id = uuid.uuid4().hex[:8]
-                ss.chats[ss.chat_id] = {"judul": q[:60], "waktu": dt.datetime.now().isoformat(), "pesan": []}
-            c = ss.chats[ss.chat_id]
-            c["pesan"].append({"role": "user", "content": q, "lampiran": [i["nama"] for i in infos]})
-            hist = [{"role": m["role"], "content": m["content"]} for m in c["pesan"][:-1]][-10:]
-            sys_ctx = f"Konteks: sektor {ss.sektor}, entitas {ss.entitas}, data keuangan contoh:\n{ss.keu.to_csv(index=False)}"
-            with st.spinner("AI sedang menjawab..."):
-                ans = ask_ai(hist + [{"role": "user", "content": f"{sys_ctx}\n\nPertanyaan: {q}{ctx}"}], imgs)
-            c["pesan"].append({"role": "assistant", "content": ans}); c["waktu"] = dt.datetime.now().isoformat()
-            save_hist(); st.rerun()
-
-# ================================================================== KEUANGAN
-elif menu == "Analisis Keuangan":
-    header("Keuangan Daerah" if ss.sektor == "Pemerintah Daerah" else "Keuangan Perusahaan")
-    with st.expander("📥 Data & unggah file", expanded=False):
-        infos = upload_box("up_keu")
-        if infos and st.button("Ambil angka dari file (perlu dicek)"):
-            tabs = [t for i in infos for t in i["tabel"]]
-            last = len(ss.keu) - 1
-            for col, keys in {"Target PAD": ["target"], "Realisasi PAD": ["realisasi", "pendapatan asli"],
-                              "Transfer pusat": ["transfer"], "Lain-lain": ["lain"]}.items():
-                v = find_value(tabs, keys)
-                if v is not None and ss.sektor == "Pemerintah Daerah": ss.keu.loc[last, col] = v
-            st.success("Angka terisi ke tahun terakhir. Cek dan konfirmasi di tabel di bawah.")
-        st.caption("Satuan: Rp juta. Ubah angka langsung di tabel.")
-        if ss.sektor == "Pemerintah Daerah":
-            ss.keu = st.data_editor(ss.keu, num_rows="dynamic", width="stretch", key="ed_keu")
+# ------------------ PANEL KANAN: PENGATURAN --------------------
+with kanan:
+    with kartu("atur", "Pengaturan Analisis"):
+        sektor = st.selectbox("1. Pilih sektor", SEKTOR, key="sektor")
+        if sektor != ss.sektor_aktif:           # sektor diganti -> isian ikut berubah
+            ss.sektor_aktif = sektor
+            if ss.data_contoh:
+                ss.keu, ss.pajak = contoh_data(sektor)
+            ss.tarif = tarif_kosong(PAJAK_AWAL[sektor], 2022)
+            ss.tarif_ver += 1
+        pemda = sektor == "Pemerintah Daerah"
+        st.markdown(pil("Mode: " + sektor, "Rendah" if pemda else "Sedang"), unsafe_allow_html=True)
+        if pemda:
+            nama = st.text_input("2. Nama daerah (ketik sendiri)", "Kabupaten Bengkalis",
+                                 placeholder="Ketik nama daerah", key="nama_pemda")
         else:
-            ss.swasta = st.data_editor(ss.swasta, num_rows="dynamic", width="stretch", key="ed_sw")
-
-    if ss.sektor == "Pemerintah Daerah":
-        k = ss.keu.dropna().sort_values("Tahun").reset_index(drop=True)
-        if len(k) < 1: st.warning("Data belum tersedia."); st.stop()
-        r = k.iloc[-1]; prev = k.iloc[-2] if len(k) > 1 else None
-        total = r["Realisasi PAD"] + r["Transfer pusat"] + r["Lain-lain"]
-        kem = r["Realisasi PAD"] / r["Transfer pusat"] * 100
-        efe = r["Realisasi PAD"] / r["Target PAD"] * 100
-        gro = (r["Realisasi PAD"] - prev["Realisasi PAD"]) / prev["Realisasi PAD"] * 100 if prev is not None else 0
-        des = r["Realisasi PAD"] / total * 100
-        c1, c2, c3 = st.columns(3)
-        with c1: card("Kemandirian daerah", pct(kem), *kat_kemandirian(kem), sub=f"PAD {rp(r['Realisasi PAD'], True)} dibanding transfer {rp(r['Transfer pusat'], True)}")
-        with c2: card("Efektivitas PAD", pct(efe), *kat_efektivitas(efe), sub=f"Realisasi dari target {rp(r['Target PAD'], True)}")
-        with c3: card("Pertumbuhan PAD", pct(gro), "Menurun" if gro < 0 else "Naik", "bad" if gro < 0 else "good",
-                      sub=f"Dibanding {int(prev['Tahun'])}" if prev is not None else "")
-        g1, g2 = st.columns([3, 2])
-        with g1:
-            f = go.Figure([go.Bar(name="Target", x=k["Tahun"].astype(str), y=k["Target PAD"], marker_color=SOFT, text=k["Target PAD"]),
-                           go.Bar(name="Realisasi", x=k["Tahun"].astype(str), y=k["Realisasi PAD"], marker_color=TEAL, text=k["Realisasi PAD"])])
-            f.update_layout(title="Target vs realisasi PAD (Rp juta)", barmode="group", height=360, plot_bgcolor="white", margin=dict(t=50, b=20))
-            st.plotly_chart(f, width="stretch")
-        with g2:
-            f = go.Figure(go.Pie(labels=["PAD", "Transfer pusat", "Lain-lain"], values=[r["Realisasi PAD"], r["Transfer pusat"], r["Lain-lain"]],
-                                 hole=.55, marker_colors=[TEAL, SOFT, GOLD]))
-            f.update_layout(title=f"Komposisi pendapatan {int(r['Tahun'])}", height=360, margin=dict(t=50, b=20))
-            st.plotly_chart(f, width="stretch")
-        tabel = pd.DataFrame([
-            ["Kemandirian daerah", pct(kem), kat_kemandirian(kem)[0], "PAD ÷ Transfer pusat × 100%", "PAD masih kecil dibanding transfer" if kem < 25 else "PAD cukup besar"],
-            ["Efektivitas PAD", pct(efe), kat_efektivitas(efe)[0], "Realisasi ÷ Target × 100%", "Target PAD hampir tercapai" if 80 <= efe < 100 else "Lihat target vs realisasi"],
-            ["Pertumbuhan PAD", pct(gro), "Menurun" if gro < 0 else "Naik", "(PAD t − PAD t-1) ÷ PAD t-1", "PAD turun dari tahun sebelumnya" if gro < 0 else "PAD naik"],
-            ["Derajat desentralisasi", pct(des), kat_kemandirian(des)[0], "PAD ÷ Total pendapatan × 100%", "Porsi PAD dalam total pendapatan"]],
-            columns=["Rasio", "Nilai", "Kategori", "Rumus", "Arti sederhana"])
-        st.markdown("#### Rasio keuangan dan artinya"); st.dataframe(tabel, hide_index=True, width="stretch")
-        gap = r["Target PAD"] - r["Realisasi PAD"]
-        pulih = (r["Realisasi PAD"] + gap / 2) / r["Target PAD"] * 100
-        st.markdown(f'<div class="ai"><b>Temuan:</b> PAD {rp(r["Realisasi PAD"], True)} baru {pct(efe)} dari target {rp(r["Target PAD"], True)} '
-                    f'dan berubah {pct(gro)}. <b>Selisih target:</b> {rp(gap, True)}. <b>Simulasi:</b> jika setengah selisih pulih, efektivitas naik ke {pct(pulih)}. '
-                    f'Minta AI untuk penjelasan penyebab dan solusi.</div>', unsafe_allow_html=True)
-        ss.hasil["keu_tabel"] = tabel
-        ai_box("keu", "Analisis keuangan daerah ini: temuan, penyebab, solusi beserta dampaknya.", k.to_csv(index=False) + "\n" + tabel.to_csv(index=False))
-    else:
-        s = ss.swasta.dropna().sort_values("Tahun").iloc[-1]
-        cr = s["Aset lancar"] / s["Utang lancar"]; der = s["Total utang"] / s["Ekuitas"]
-        npm = s["Laba bersih"] / s["Penjualan"] * 100; roa = s["Laba bersih"] / s["Total aset"] * 100; tat = s["Penjualan"] / s["Total aset"]
-        c1, c2, c3, c4 = st.columns(4)
-        with c1: card("Likuiditas (Current ratio)", num(cr, 2) + "x", "Sehat" if cr >= 1.5 else "Waspada", "good" if cr >= 1.5 else "low")
-        with c2: card("Solvabilitas (DER)", num(der, 2) + "x", "Aman" if der <= 1 else "Tinggi", "good" if der <= 1 else "bad")
-        with c3: card("Profitabilitas (NPM)", pct(npm), "Baik" if npm >= 10 else "Rendah", "good" if npm >= 10 else "low")
-        with c4: card("Aktivitas (TATO)", num(tat, 2) + "x", "", sub=f"ROA {pct(roa)}")
-        tabel = pd.DataFrame([["Current ratio", num(cr, 2), "Aset lancar ÷ Utang lancar"], ["DER", num(der, 2), "Total utang ÷ Ekuitas"],
-                              ["NPM", pct(npm), "Laba bersih ÷ Penjualan"], ["ROA", pct(roa), "Laba bersih ÷ Total aset"],
-                              ["Perputaran aset", num(tat, 2), "Penjualan ÷ Total aset"]], columns=["Rasio", "Nilai", "Rumus"])
-        st.dataframe(tabel, hide_index=True, width="stretch"); ss.hasil["keu_tabel"] = tabel
-        ai_box("keu", "Analisis laporan keuangan perusahaan ini: temuan, penyebab, solusi.", ss.swasta.to_csv(index=False) + tabel.to_csv(index=False))
-    st.markdown('<div class="note">Mode Pemerintah Daerah memakai data APBD/LKPD. Mode Swasta memakai laporan keuangan perusahaan. '
-                'Penyebab adalah indikasi dari data dan perlu dicek ke lapangan.</div>', unsafe_allow_html=True)
-
-# ================================================================== PAJAK
-elif menu == "Analisis Pajak":
-    header("Pajak Daerah", "Tarif bisa diatur")
-    st.markdown("#### 1. Tarif dan golongan (diisi pengguna sesuai Perda)")
-    ss.tarif = st.data_editor(ss.tarif, num_rows="dynamic", width="stretch", key="ed_tarif")
-    st.caption("Jika tarif berubah, tambahkan baris baru dengan tanggal berlaku baru. Data tahun lama tetap memakai tarif lamanya.")
-    with st.expander("📥 Data dasar pengenaan & realisasi (Rp juta) / unggah file"):
-        infos = upload_box("up_pajak")
-        if infos and st.button("Ambil angka realisasi dari file (perlu dicek)"):
-            tabs = [t for i in infos for t in i["tabel"]]
-            for idx, j in ss.pajak["Jenis pajak"].items():
-                v = find_value(tabs, [str(j).lower()])
-                if v is not None: ss.pajak.loc[idx, "Realisasi"] = v
-            st.success("Cek dan konfirmasi angkanya di tabel.")
-        ss.pajak = st.data_editor(ss.pajak, num_rows="dynamic", width="stretch", key="ed_pajak")
-    t = ss.tarif.drop_duplicates("Jenis pajak", keep="last").set_index("Jenis pajak")
-    p = ss.pajak.dropna(subset=["Jenis pajak"]).copy()
-    p["Tarif (%)"] = p["Jenis pajak"].map(t["Tarif (%)"]).fillna(0)
-    p["Potensi"] = p["Dasar pengenaan"] * p["Tarif (%)"] / 100
-    p["Selisih"] = p["Potensi"] - p["Realisasi"]
-    p["Capaian (%)"] = p["Realisasi"] / p["Potensi"] * 100
-    pot, rea = p["Potensi"].sum(), p["Realisasi"].sum(); sel = pot - rea
-    top = p.loc[p["Selisih"].idxmax()]
-    c1, c2, c3, c4 = st.columns(4)
-    with c1: card("Potensi pajak", rp(pot, True), sub=f"Dasar × tarif untuk {len(p)} jenis pajak")
-    with c2: card("Realisasi", rp(rea, True), sub=f"Capaian {pct(rea / pot * 100)} dari potensi")
-    with c3: card("Selisih", rp(sel, True), "Perlu dicek", "low", sub=f"{pct(sel / pot * 100)} belum terealisasi")
-    with c4: card("Selisih terbesar", top["Jenis pajak"], sub=f"{rp(top['Selisih'], True)} ({pct(top['Selisih'] / sel * 100)} dari seluruh selisih)")
-    g1, g2 = st.columns([3, 2])
-    with g1:
-        f = go.Figure([go.Bar(name="Potensi", y=p["Jenis pajak"], x=p["Potensi"], orientation="h", marker_color=SOFT),
-                       go.Bar(name="Realisasi", y=p["Jenis pajak"], x=p["Realisasi"], orientation="h", marker_color=TEAL)])
-        f.update_layout(title="2. Potensi vs realisasi (Rp juta)", barmode="group", height=340, plot_bgcolor="white")
-        st.plotly_chart(f, width="stretch")
-    with g2:
-        st.markdown("#### 3. Langkah hitung")
-        j = st.selectbox("Jenis pajak", p["Jenis pajak"].tolist(), key="lh")
-        x = p[p["Jenis pajak"] == j].iloc[0]
-        st.table(pd.DataFrame({"Langkah": ["Dasar pengenaan", "Tarif", "Pajak = dasar × tarif", "Realisasi", "Selisih"],
-                               "Nilai": [rp(x["Dasar pengenaan"], True), pct(x["Tarif (%)"]), rp(x["Potensi"], True), rp(x["Realisasi"], True), rp(x["Selisih"], True)]}))
-    st.markdown("#### 4. Simulasi tarif")
-    s1, s2 = st.columns([2, 3])
-    with s1:
-        js = st.selectbox("Jenis pajak simulasi", p["Jenis pajak"].tolist(), index=min(2, len(p) - 1))
-        xs = p[p["Jenis pajak"] == js].iloc[0]
-        now = float(xs["Tarif (%)"]); batas = float(t.loc[js, "Batas HKPD (%)"]) if js in t.index else 100
-        sim = st.slider("Tarif simulasi (%)", 0.0, 50.0, now + 3, 0.5)
-        kepatuhan = st.slider("Asumsi kepatuhan wajib pajak (%)", 50, 100, int(min(100, xs["Capaian (%)"])))
-    with s2:
-        tambah = xs["Dasar pengenaan"] * (sim - now) / 100 * kepatuhan / 100
-        card(f"Tarif sekarang {pct(now)} → simulasi {pct(sim)}", ("+" if tambah >= 0 else "") + rp(tambah, True),
-             "Risiko kepatuhan naik" if sim > now else "Risiko kepatuhan turun", "bad" if sim > now else "good",
-             sub="Perkiraan tambahan penerimaan. Asumsi: transaksi tetap.")
-        if sim > batas:
-            st.markdown(f'<div class="warn"><b>Peringatan:</b> tarif simulasi {pct(sim)} melewati batas maksimum UU HKPD yang Anda isi ({pct(batas)}). '
-                        'Periksa Perda sebelum dipakai.</div>', unsafe_allow_html=True)
-    show = p.copy()
-    for c in ["Dasar pengenaan", "Realisasi", "Target", "Potensi", "Selisih"]: show[c] = show[c].map(lambda v: rp(v, True))
-    show["Capaian (%)"] = show["Capaian (%)"].map(pct); show["Tarif (%)"] = show["Tarif (%)"].map(pct)
-    st.dataframe(show, hide_index=True, width="stretch"); ss.hasil["pajak_tabel"] = show
-    ai_box("pajak", "Jelaskan kenapa realisasi pajak di bawah potensi, solusi beserta dampak, dan asumsi.", p.to_csv(index=False))
-    st.markdown('<div class="note">Tarif pada contoh hanya ilustrasi; isi tarif dari Perda yang berlaku. Hasil perlu ditinjau tenaga pajak sebelum dipakai resmi.</div>', unsafe_allow_html=True)
-
-# ================================================================== RISIKO
-elif menu == "Analisis Risiko":
-    header("Analisis Risiko")
-    with st.expander("📥 Skor per kategori / unggah file"):
-        upload_box("up_risiko")
-        ss.risiko = st.data_editor(ss.risiko, width="stretch", key="ed_risk", disabled=["Kategori"])
-    r = ss.risiko.copy()
-    r["Bobot (%)"] = r["Kategori"].map(ss.bobot)
-    r["Skor × bobot"] = r["Skor"] * r["Bobot (%)"] / 100
-    total = r["Skor × bobot"].sum(); lv, kd = level_risk(total)
-    tr = ss.tren.copy(); tr.loc[tr["Tahun"] == tr["Tahun"].max(), "Skor"] = round(total, 1)
-    first = tr.iloc[0]
-    c1, c2 = st.columns([1, 2])
-    with c1:
-        card("Skor risiko", pct(total), lv, kd, sub=f"{'Naik' if total >= first['Skor'] else 'Turun'} {num(abs(total - first['Skor']))} poin dari {int(first['Tahun'])} ({pct(first['Skor'])})")
-        f = go.Figure(go.Indicator(mode="gauge+number", value=total, number={"suffix": "%"},
-                                   gauge={"axis": {"range": [0, 100]}, "bar": {"color": TEAL},
-                                          "steps": [{"range": [0, ss.batas_risiko[0]], "color": "#D8F0DC"}, {"range": ss.batas_risiko[:2], "color": "#FCE9C0"},
-                                                    {"range": ss.batas_risiko[1:], "color": "#F8C9A0"}, {"range": [ss.batas_risiko[2], 100], "color": "#FBDADA"}]}))
-        f.update_layout(height=230, margin=dict(t=10, b=10)); st.plotly_chart(f, width="stretch")
-    with c2:
-        st.markdown("#### Rincian penyebab (skor × bobot)")
-        d = r.sort_values("Skor × bobot", ascending=False).copy()
-        d["Porsi dari skor"] = (d["Skor × bobot"] / total * 100).map(pct); d["Skor × bobot"] = d["Skor × bobot"].map(num)
-        st.dataframe(d, hide_index=True, width="stretch")
-        st.caption("Total: " + " + ".join(d["Skor × bobot"]) + f" = {num(total)}. Indikasi fraud adalah hal yang perlu ditinjau, bukan kesimpulan.")
-    g1, g2 = st.columns(2)
-    with g1:
-        f = go.Figure(go.Scatter(x=tr["Tahun"].astype(str), y=tr["Skor"], mode="lines+markers+text", text=tr["Skor"].map(num),
-                                 textposition="top center", line=dict(color=TEAL, width=3)))
-        f.update_layout(title="Tren skor antar tahun", height=330, plot_bgcolor="white", yaxis_range=[0, 100]); st.plotly_chart(f, width="stretch")
-        with st.expander("Ubah data tren"): ss.tren = st.data_editor(ss.tren, num_rows="dynamic", key="ed_tren")
-    with g2:
-        reg = ss.register
-        z = np.array([[i * j for i in range(1, 6)] for j in range(1, 6)])
-        f = go.Figure(go.Heatmap(z=z, x=[1, 2, 3, 4, 5], y=[1, 2, 3, 4, 5], colorscale=[[0, "#D8F0DC"], [.5, "#FCE9C0"], [1, "#F29A9A"]], showscale=False))
-        f.add_trace(go.Scatter(x=reg["Kemungkinan (1-5)"], y=reg["Dampak (1-5)"], mode="markers+text", text=reg["Kode"],
-                               marker=dict(size=26, color=DARK), textfont=dict(color="white")))
-        f.update_layout(title="Peta panas: kemungkinan × dampak", xaxis_title="Kemungkinan", yaxis_title="Dampak", height=330, showlegend=False)
-        st.plotly_chart(f, width="stretch")
-        with st.expander("Ubah daftar risiko"): ss.register = st.data_editor(ss.register, num_rows="dynamic", key="ed_reg")
-    st.markdown("#### Rekomendasi (urut prioritas)")
-    reg2 = ss.register.copy(); reg2["Nilai"] = reg2["Kemungkinan (1-5)"] * reg2["Dampak (1-5)"]
-    for _, x in reg2.sort_values("Nilai", ascending=False).iterrows():
-        pr, k = ("Tinggi", "bad") if x["Nilai"] >= 15 else ("Sedang", "low") if x["Nilai"] >= 9 else ("Pantau", "mid")
-        st.markdown(f'<div class="card">{pill(pr, k)}<b>{x["Kode"]} – {x["Risiko"]}</b><div class="sub">Kemungkinan {x["Kemungkinan (1-5)"]} × dampak {x["Dampak (1-5)"]} = {x["Nilai"]}</div></div>', unsafe_allow_html=True)
-    st.markdown("#### Simulasi perbaikan")
-    sc = {c: st.slider(f"Skor {c} setelah perbaikan", 0, 100, int(v), key=f"sim{c}") for c, v in zip(r["Kategori"], r["Skor"])}
-    after = sum(sc[c] * ss.bobot[c] / 100 for c in sc)
-    st.markdown(f'<div class="ai">Skor total setelah perbaikan: <b>{pct(after)}</b> ({level_risk(after)[0]}), berubah {num(after - total)} poin.</div>', unsafe_allow_html=True)
-    ss.hasil["risiko_tabel"] = d
-    ai_box("risiko", "Jelaskan dari mana skor risiko berasal, solusi urut prioritas beserta dampak. Jangan menyimpulkan fraud.", r.to_csv(index=False) + reg2.to_csv(index=False) + tr.to_csv(index=False))
-
-# ================================================================== PERBANDINGAN
-elif menu == "Perbandingan":
-    st.markdown("## Bandingkan beberapa daerah dan tahun")
-    tab1, tab2 = st.tabs(["Langkah 1–3: Input data", "Hasil perbandingan"])
-    cols = ["Tahun", "Target PAD", "Realisasi PAD", "Transfer pusat", "Skor risiko", "Status"]
-    with tab1:
-        st.markdown("**1. Nama daerah** (ketik lalu tekan Enter)")
-        a, b = st.columns([4, 1])
-        nd = a.text_input("Tambah daerah", key="nd", label_visibility="collapsed", placeholder="contoh: Kab. Contoh C")
-        if nd and nd not in ss.daerah:
-            ss.daerah.append(nd); ss.banding[nd] = pd.DataFrame(columns=cols)
-        ss.daerah = st.multiselect("Daerah yang dibandingkan", list(ss.banding), default=ss.daerah)
-        st.markdown("**2. Unggah data per tahun** · **3. Status pembacaan file**")
-        for nama in ss.daerah:
-            with st.container(border=True):
-                st.markdown(f"**{nama}**")
-                c1, c2 = st.columns([1, 3])
-                th = c1.number_input("Tahun", 2000, 2100, 2024, key=f"th{nama}")
-                fs = c2.file_uploader("File tahun ini", type=UPLOAD_TYPES, key=f"bf{nama}{th}")
-                if fs and st.button(f"Baca file → {th}", key=f"rd{nama}"):
-                    info = read_file(fs); tabs = info["tabel"]
-                    row = {"Tahun": th, "Target PAD": find_value(tabs, ["target"]), "Realisasi PAD": find_value(tabs, ["realisasi", "pendapatan asli"]),
-                           "Transfer pusat": find_value(tabs, ["transfer"]), "Skor risiko": find_value(tabs, ["risiko"]), "Status": info["status"]}
-                    df = ss.banding[nama]; df = df[df["Tahun"] != th]
-                    ss.banding[nama] = pd.concat([df, pd.DataFrame([row])]).sort_values("Tahun").reset_index(drop=True)
-                ss.banding[nama] = st.data_editor(ss.banding[nama], num_rows="dynamic", width="stretch", key=f"ed{nama}",
-                                                  column_config={"Status": st.column_config.SelectboxColumn(options=["Terbaca", "Perlu konfirmasi", "Dikonfirmasi"])})
-        semua = sorted({int(t) for n in ss.daerah for t in ss.banding[n]["Tahun"].dropna()})
-        kurang = [f"{n}: data {t} belum ada" for n in ss.daerah for t in semua if t not in set(ss.banding[n]["Tahun"].dropna().astype(int))]
-        perlu = [n for n in ss.daerah if (ss.banding[n]["Status"] == "Perlu konfirmasi").any()]
-        for k in kurang: st.warning("⚠️ " + k)
-        if perlu: st.info("Perlu konfirmasi (angka dari PDF/Word/foto): " + ", ".join(perlu) + ". Ubah status menjadi 'Dikonfirmasi'.")
-        ss.siap = len(ss.daerah) >= 2 and not perlu
-        st.button("Bandingkan →", disabled=not ss.siap, type="primary", help="Buka tab Hasil perbandingan")
-    with tab2:
-        if not ss.get("siap"):
-            st.warning("Lengkapi dan konfirmasi data di tab Input dulu (minimal 2 daerah).")
-        else:
-            met = st.radio("Pilih yang dibandingkan", ["Realisasi PAD", "Pertumbuhan PAD", "Efektivitas PAD", "Kemandirian", "Skor risiko"], horizontal=True)
-            rows = []
-            for n in ss.daerah:
-                df = ss.banding[n].copy().sort_values("Tahun")
-                for c in cols[1:5]: df[c] = pd.to_numeric(df[c], errors="coerce")
-                df["Pertumbuhan PAD"] = df["Realisasi PAD"].pct_change() * 100
-                df["Efektivitas PAD"] = df["Realisasi PAD"] / df["Target PAD"] * 100
-                df["Kemandirian"] = df["Realisasi PAD"] / df["Transfer pusat"] * 100
-                df["Daerah"] = n; rows.append(df)
-            allr = pd.concat(rows)
-            colors = [TEAL, GOLD, "#6C8EBF", "#B85450", "#82B366"]
-            f = go.Figure([go.Scatter(x=g["Tahun"].astype(int).astype(str), y=g[met], name=n, mode="lines+markers", line=dict(width=3, color=colors[i % 5]))
-                           for i, (n, g) in enumerate(allr.groupby("Daerah", sort=False))])
-            f.update_layout(title=f"{met} per tahun" + (" (Rp juta)" if met == "Realisasi PAD" else " (%)"), height=380, plot_bgcolor="white")
-            st.plotly_chart(f, width="stretch")
-            pv = allr.pivot_table(index="Tahun", columns="Daerah", values=met)[ss.daerah]
-            if len(ss.daerah) >= 2: pv[f"Selisih ({ss.daerah[1]} − {ss.daerah[0]})"] = pv[ss.daerah[1]] - pv[ss.daerah[0]]
-            st.markdown("#### Tabel selisih (rumus sama untuk semua daerah)")
-            st.dataframe(pv.round(1), width="stretch"); ss.hasil["banding_tabel"] = pv.round(1).reset_index()
-            ai_box("banding", "Bandingkan daerah-daerah ini: kenapa berbeda, saran, hal yang perlu dicek, asumsi dan batas data.",
-                   allr.drop(columns=["Status"]).to_csv(index=False))
-            st.markdown('<div class="note">Perbandingan paling adil untuk daerah sejenis dengan definisi data yang sama.</div>', unsafe_allow_html=True)
-
-# ================================================================== LAPORAN
-elif menu == "Laporan":
-    st.markdown("## Laporan")
-    st.write("Susun hasil analisis lalu unduh sebagai **Excel** atau **PDF**. Buka menu analisis terlebih dahulu agar hasilnya ikut.")
-    bagian = {"keu": "Analisis Keuangan", "pajak": "Analisis Pajak", "risiko": "Analisis Risiko", "banding": "Perbandingan"}
-    pilih = st.multiselect("Bagian laporan", list(bagian.values()), default=list(bagian.values()))
-    catatan = st.text_area("Catatan tambahan")
-    keys = [k for k, v in bagian.items() if v in pilih]
-
-    xbuf = io.BytesIO()
-    with pd.ExcelWriter(xbuf, engine="openpyxl") as w:
-        pd.DataFrame({"Item": ["Entitas", "Sektor", "Dibuat"], "Nilai": [ss.entitas, ss.sektor, dt.datetime.now().strftime("%d-%m-%Y %H:%M")]}).to_excel(w, sheet_name="Ringkasan", index=False)
-        for k in keys:
-            if f"{k}_tabel" in ss.hasil: ss.hasil[f"{k}_tabel"].to_excel(w, sheet_name=bagian[k][:30], index=False)
-        if ss.sektor == "Pemerintah Daerah": ss.keu.to_excel(w, sheet_name="Data keuangan", index=False)
-        ss.pajak.to_excel(w, sheet_name="Data pajak", index=False); ss.tarif.to_excel(w, sheet_name="Tarif", index=False)
-    st.download_button("⬇️ Unduh Excel", xbuf.getvalue(), f"Laporan_RISKOVA_{ss.entitas}.xlsx")
-
-    def make_pdf():
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib import colors
-        from reportlab.lib.styles import getSampleStyleSheet
-        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
-        buf = io.BytesIO(); doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=40, rightMargin=40)
-        stl = getSampleStyleSheet(); el = [Paragraph("RISKOVA AI — Laporan Analisis", stl["Title"]),
-                                           Paragraph(f"{ss.entitas} · {ss.sektor} · {dt.date.today():%d-%m-%Y}", stl["Normal"]), Spacer(1, 12)]
-        for k in keys:
-            el.append(Paragraph(bagian[k], stl["Heading2"]))
-            tb = ss.hasil.get(f"{k}_tabel")
-            if tb is not None:
-                data = [list(map(str, tb.columns))] + [[Paragraph(str(v), stl["BodyText"]) for v in r] for r in tb.astype(str).values.tolist()]
-                t = Table(data, repeatRows=1)
-                t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor(DARK)), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                                       ("FONTSIZE", (0, 0), (-1, -1), 8), ("GRID", (0, 0), (-1, -1), .3, colors.grey)]))
-                el.append(t)
+            nama = st.text_input("2. Nama perusahaan (ketik sendiri)", "",
+                                 placeholder="Ketik nama perusahaan", key="nama_swasta")
+        pilihan = PAJAK_PILIHAN[sektor] + [p for p in ss.pajak_tambahan[sektor] if p not in PAJAK_PILIHAN[sektor]]
+        daftar_pajak = st.multiselect("3. Jenis pajak (pilih atau ketik)", pilihan, default=PAJAK_AWAL[sektor],
+                                      accept_new_options=True, key=f"pajak_{sektor}",
+                                      placeholder="Ketik nama pajak lain, lalu Enter...")
+        for p in daftar_pajak:                  # pajak yang diketik sendiri disimpan ke daftar
+            if p not in pilihan:
+                ss.pajak_tambahan[sektor].append(p)
+        st.markdown("<div style='font-size:14px;margin-bottom:2px'>4. Periode</div>", unsafe_allow_html=True)
+        c1, c2 = st.columns(2)
+        tahun_ini = dt.date.today().year
+        th_awal = c1.number_input("Tahun awal", 2000, tahun_ini + 5, 2022, key="th_awal", label_visibility="collapsed")
+        th_akhir = c2.number_input("Tahun akhir", 2000, tahun_ini + 5, 2024, key="th_akhir", label_visibility="collapsed")
+        periode_ok = th_akhir >= th_awal
+        if not periode_ok:
+            st.error("Tahun akhir tidak boleh lebih kecil dari tahun awal.")
+        berkas = st.file_uploader("Unggah data", type=["xlsx", "xls", "csv", "docx", "pdf"],
+                                  accept_multiple_files=True, key="berkas",
+                                  help="Excel/CSV dibaca langsung. Word/PDF hanya dibaca teksnya.")
+        tahun_portal = {}
+        _portal = [f for f in (berkas or []) if f.name.lower().endswith((".xls", ".xlsx"))
+                   and baca_portal_apbd(f.getvalue()) is not None]
+        if _portal:
+            st.caption("File dari **Portal APBD** tidak memuat tahun. Pilih tahun untuk tiap file:")
+            for i, f in enumerate(_portal):
+                tahun_portal[f.name] = st.number_input(
+                    f.name, 2000, tahun_ini + 5, min(int(th_awal) + i, tahun_ini + 5),
+                    key=f"th_portal_{f.name}")
+            if len(set(tahun_portal.values())) < len(_portal):
+                st.error("Ada file dengan tahun yang sama. Tiap file harus beda tahun.")
+        st.caption("5. Tarif & golongan diisi di menu **Analisis Pajak**.")
+        if st.button("Analisis", width="stretch", key="btn_analisis"):
+            if not periode_ok:
+                st.toast("Perbaiki periode terlebih dahulu.")
             else:
-                el.append(Paragraph("Belum ada hasil. Buka menu ini dulu.", stl["Italic"]))
-            if k in ss.hasil:
-                el.append(Spacer(1, 6))
-                for line in str(ss.hasil[k]).split("\n"):
-                    if line.strip(): el.append(Paragraph(line.replace("**", "").replace("&", "&amp;").replace("<", "&lt;"), stl["BodyText"]))
-            el.append(Spacer(1, 12))
-        if catatan: el += [Paragraph("Catatan", stl["Heading2"]), Paragraph(catatan, stl["BodyText"])]
-        el.append(Paragraph("Hasil aplikasi adalah alat bantu, bukan pengganti audit atau konsultasi pajak.", stl["Italic"]))
-        doc.build(el); return buf.getvalue()
-    st.download_button("⬇️ Unduh PDF", make_pdf(), f"Laporan_RISKOVA_{ss.entitas}.pdf", mime="application/pdf")
+                if berkas:
+                    k_baru, p_baru, teks, pesan = baca_unggahan(berkas, tahun_portal)
+                    ss.portal = bool(_portal) and k_baru is not None
+                    if ss.portal:
+                        pesan.append("Data Portal APBD terbaca. Portal hanya memuat **total Pajak Daerah** "
+                                     "(tanpa rincian per jenis pajak dan tanpa dasar pengenaan).")
+                    if k_baru is not None:
+                        ss.keu, ss.data_contoh = k_baru, False
+                        if p_baru is None:
+                            ss.pajak = pd.DataFrame(columns=KOLOM_PAJAK)
+                    if p_baru is not None:
+                        ss.pajak, ss.data_contoh = p_baru, False
+                    if teks:
+                        ss.dokumen = teks
+                    for m in pesan:
+                        st.warning(m)
+                st.toast("Analisis diperbarui.")
 
-# ================================================================== PENGATURAN
-elif menu == "Pengaturan":
-    st.markdown("## Pengaturan")
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("#### Umum")
-        ss.periode = st.slider("Periode analisis", 2015, 2030, ss.periode)
-        st.markdown("#### AI")
-        ss.api_key_input = st.text_input("Kunci API OpenAI (opsional)", type="password", value=ss.get("api_key_input", ""))
-        ss.model = st.selectbox("Model", ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"], index=0)
-        st.caption("Status AI: " + ("✅ aktif" if api_key() else "❌ belum ada kunci"))
-    with c2:
-        st.markdown("#### Bobot risiko (%)")
-        for kk in ss.bobot: ss.bobot[kk] = st.number_input(kk, 0, 100, ss.bobot[kk], key=f"bb{kk}")
-        tot = sum(ss.bobot.values())
-        (st.success if tot == 100 else st.error)(f"Total bobot: {tot}%" + ("" if tot == 100 else " (harus 100%)"))
-        st.markdown("#### Batas tingkat risiko")
-        b1, b2, b3 = st.columns(3)
-        ss.batas_risiko = [b1.number_input("Sedang mulai", 0, 100, ss.batas_risiko[0]), b2.number_input("Tinggi mulai", 0, 100, ss.batas_risiko[1]),
-                           b3.number_input("Kritis mulai", 0, 100, ss.batas_risiko[2])]
-    st.markdown("#### Daftar pajak & tarif")
-    ss.tarif = st.data_editor(ss.tarif, num_rows="dynamic", width="stretch", key="ed_tarif2")
-    if st.button("🗑 Hapus semua riwayat chat"):
-        ss.chats = {}; save_hist(); st.success("Riwayat dihapus.")
+# Samakan tabel tarif dengan jenis pajak yang dipilih
+_punya = set(ss.tarif["Jenis_Pajak"].astype(str).str.strip().str.lower())
+_baru = [p for p in daftar_pajak if p.strip().lower() not in _punya]
+if _baru:
+    ss.tarif = pd.concat([ss.tarif, tarif_kosong(_baru, th_awal)], ignore_index=True)
+    ss.tarif_ver += 1
+
+
+# -------------------------- HITUNG -----------------------------
+def analisis():
+    keu = ss.keu.copy()
+    pajak = ss.pajak.copy()
+    for c in KOLOM_KEU[sektor]:
+        if c not in keu.columns:
+            keu[c] = np.nan
+    for c in KOLOM_PAJAK:
+        if c not in pajak.columns:
+            pajak[c] = np.nan
+    catatan = periksa_data(ss.keu, ss.pajak, sektor, th_awal, max(th_awal, th_akhir), daftar_pajak)
+    keu["Tahun"] = pd.to_numeric(keu["Tahun"], errors="coerce")
+    keu = keu.dropna(subset=["Tahun"]).drop_duplicates("Tahun")
+    keu["Tahun"] = keu["Tahun"].astype(int)
+    for c in keu.columns:
+        if c != "Tahun":
+            keu[c] = pd.to_numeric(keu[c], errors="coerce")
+    keu = keu[(keu["Tahun"] >= th_awal) & (keu["Tahun"] <= th_akhir)].sort_values("Tahun").reset_index(drop=True)
+    pajak["Tahun"] = pd.to_numeric(pajak["Tahun"], errors="coerce")
+    pajak = pajak.dropna(subset=["Tahun"])
+    pajak["Tahun"] = pajak["Tahun"].astype(int)
+    pajak["Golongan"] = pajak["Golongan"].fillna("").astype(str)
+    pilih = [p.strip().lower() for p in daftar_pajak]
+    if ss.portal and "pajak daerah" not in pilih:   # data Portal APBD hanya punya total Pajak Daerah
+        pilih.append("pajak daerah")
+    pajak = pajak[(pajak["Tahun"] >= th_awal) & (pajak["Tahun"] <= th_akhir)
+                  & pajak["Jenis_Pajak"].astype(str).str.strip().str.lower().isin(pilih)].reset_index(drop=True)
+
+    rasio = hitung_rasio(keu, sektor) if not keu.empty else pd.DataFrame(columns=["Tahun"])
+    pj = hitung_pajak(pajak, ss.tarif)
+    risiko = [r for r in (hitung_risiko_tahun(t, keu, rasio, pj, sektor, ss.bobot) for t in keu["Tahun"]) if r]
+
+    tarif_pilih = ss.tarif[ss.tarif["Jenis_Pajak"].astype(str).str.strip().str.lower().isin(pilih)]
+    tarif_kosong_ = bool(pd.to_numeric(tarif_pilih["Tarif_Persen"], errors="coerce").isna().any()) or tarif_pilih.empty
+    lewat = tarif_pilih[pd.to_numeric(tarif_pilih["Tarif_Persen"], errors="coerce")
+                        > pd.to_numeric(tarif_pilih["Batas_Maks_Persen"], errors="coerce")]
+    for _, r in lewat.iterrows():
+        catatan.append(("warning", f"Tarif {r['Jenis_Pajak']} ({angka(r['Tarif_Persen'])}%) melewati batas "
+                                   f"maksimum yang Anda isi ({angka(r['Batas_Maks_Persen'])}%)."))
+
+    kol_utama, label_utama = ("Total_Pendapatan", "Total pendapatan") if pemda else ("Penjualan", "Penjualan")
+    nilai_utama = keu[kol_utama].iloc[-1] if not keu.empty else np.nan
+    prediksi = buat_prediksi(keu["Tahun"], keu[kol_utama], 1) if not keu.empty else None
+
+    kepatuhan = np.nan
+    if not pj.empty:
+        pa = pj[pj["Tahun"] == pj["Tahun"].max()]
+        if {"WP_Terdaftar", "WP_Patuh"} <= set(pa.columns):
+            kepatuhan = bagi(pd.to_numeric(pa["WP_Patuh"], errors="coerce").sum(),
+                             pd.to_numeric(pa["WP_Terdaftar"], errors="coerce").sum()) * 100
+        if not ada(kepatuhan) and pa["Pajak_Terhitung"].notna().any():
+            kepatuhan = min(100, bagi(pa.loc[pa["Pajak_Terhitung"].notna(), "Realisasi"].sum(),
+                                      pa["Pajak_Terhitung"].sum()) * 100)
+
+    h = dict(sektor=sektor, nama=nama, th_awal=int(th_awal), th_akhir=int(th_akhir), daftar_pajak=daftar_pajak,
+             keu=keu, pajak=pajak, rasio=rasio, pj=pj, risiko=risiko, catatan=catatan,
+             tarif_kosong=tarif_kosong_, label_utama=label_utama, kol_utama=kol_utama,
+             nilai_utama=nilai_utama, prediksi=prediksi, kepatuhan=kepatuhan)
+    h["rekomendasi"] = buat_rekomendasi(h)
+    if risiko:
+        s = risiko[-1]["Skor"]
+        h["kesimpulan"] = (f"Tingkat risiko {nama or sektor} tahun {risiko[-1]['Tahun']} adalah {pct(s)} "
+                           f"({tingkat_risiko(s, ss.batas)}). Penyumbang terbesar: "
+                           f"{max((v, c) for c, v in risiko[-1]['Kategori'].items() if v is not None)[1].lower()}.")
+    else:
+        h["kesimpulan"] = "Data belum cukup untuk menarik kesimpulan."
+    return h
+
+
+H = analisis()
+akhir = H["risiko"][-1] if H["risiko"] else None
+skor_akhir = akhir["Skor"] if akhir else np.nan
+tingkat_akhir = tingkat_risiko(skor_akhir, ss.batas)
+
+
+# ----------------------- BAGIAN BERSAMA ------------------------
+def kepala():
+    a, b = st.columns([4, 1.4])
+    a.markdown("<div class='rk-tag'>Data yang tepat, keputusan yang lebih baik</div>", unsafe_allow_html=True)
+    n = len(H["catatan"]) + (1 if H["tarif_kosong"] else 0)
+    b.markdown(f"<div class='rk-user'>🔔 {n} &nbsp;·&nbsp; 👤 Pengguna</div>", unsafe_allow_html=True)
+    if ss.data_contoh:
+        st.info("Yang tampil sekarang adalah **data contoh** (ilustrasi). Unggah data Anda di panel kanan, lalu klik **Analisis**.")
+
+
+def peringatan():
+    for jenis, m in H["catatan"]:
+        (st.error if jenis == "error" else st.warning)(m)
+    if H["tarif_kosong"]:
+        st.warning("Tarif pajak belum diisi. Isi tarif di menu **Analisis Pajak** agar pajak bisa dihitung.")
+
+
+def kartu_risiko(key):
+    with kartu(f"risiko_{key}", "Analisis Risiko"):
+        if not akhir:
+            st.write("Data belum tersedia.")
+            return
+        a, b, c = st.columns([1.1, 1.2, 1.7])
+        with a:
+            gambar(grafik_gauge(skor_akhir, ss.batas), f"gauge_{key}")
+            st.markdown(f"<div class='rk-center'><div class='rk-big'>{pct(skor_akhir)}</div>"
+                        f"{pil(tingkat_akhir)}</div>", unsafe_allow_html=True)
+        with b:
+            st.markdown("<div class='rk-sub' style='font-weight:700;margin-top:18px'>Rincian risiko (skor)</div>",
+                        unsafe_allow_html=True)
+            for kat in KATEGORI_RISIKO:
+                s = akhir["Kategori"][kat]
+                st.markdown(f"<div class='rk-row'><span>{kat}</span><b>{angka(s, 1) if s is not None else '–'}</b></div>",
+                            unsafe_allow_html=True)
+            st.caption("Bobot: " + " · ".join(f"{k} {v}%" for k, v in ss.bobot.items()))
+        with c:
+            st.markdown(f"<div class='rk-sub rk-center' style='font-weight:700'>Tren risiko {len(H['risiko'])} tahun</div>",
+                        unsafe_allow_html=True)
+            fig = grafik_garis([r["Tahun"] for r in H["risiko"]], [r["Skor"] for r in H["risiko"]],
+                               "Skor risiko", "%", tinggi=200)
+            fig.update_yaxes(range=[0, 110], showticklabels=False)
+            gambar(fig, f"tren_{key}")
+
+
+def kartu_rekomendasi(key):
+    with kartu(f"biru_rek_{key}".replace("biru_", "biru"), "Rekomendasi Strategis"):
+        st.markdown("\n".join(f"{i}. {r}" for i, r in enumerate(H["rekomendasi"], 1)))
+
+
+def tabel_tarif_tampil():
+    t = ss.tarif[ss.tarif["Jenis_Pajak"].isin(daftar_pajak)]
+    kol = "Golongan" if pemda else "Dasar pengenaan"
+    return pd.DataFrame({
+        "Jenis pajak": t["Jenis_Pajak"].values,
+        kol: [g if str(g).strip() else ("[golongan]" if pemda else "[dasar]") for g in t["Golongan"].values],
+        "Tarif": [pct(v, 2) if ada(v) else ("[% dari Perda]" if pemda else "[% dari aturan]")
+                  for v in pd.to_numeric(t["Tarif_Persen"], errors="coerce").values],
+    })
+
+
+# --------------------------- HALAMAN ---------------------------
+def hal_beranda():
+    tanya = next((m["content"] for m in reversed(ss.chat) if m["role"] == "user"), None)
+    st.markdown("<div class='rk-bubble'>" + (tanya or
+                f"Tampilkan analisis risiko dan pajak untuk {'sektor pemerintahan' if pemda else 'perusahaan'} "
+                "dengan data terbaru, serta rekomendasi strategisnya.") + "</div>", unsafe_allow_html=True)
+    if tanya:
+        with kartu("jawab", "Jawaban RISKOVA AI"):
+            st.markdown(ss.chat[-1]["content"])
+    kartu_risiko("beranda")
+    a, b = st.columns(2)
+    with a:
+        with kartu("pajak_bar", "Realisasi Penerimaan Pajak" if pemda else "Realisasi Pembayaran Pajak"):
+            if H["pj"].empty:
+                st.write("Data pajak belum tersedia.")
+            else:
+                tot = H["pj"].groupby("Tahun")["Realisasi"].sum()
+                gambar(grafik_batang(tot.index, {"Realisasi": tot.values}, 300,
+                                     teks=[rp(v).replace("Rp", "") for v in tot.values]), "bar_beranda")
+    with b:
+        with kartu("tarif_lihat", "Modul Tarif & Golongan " + ("Pajak Daerah" if pemda else "Pajak")):
+            st.dataframe(tabel_tarif_tampil(), hide_index=True, width="stretch")
+            st.caption("Tarif bisa diedit per daerah di menu **Analisis Pajak**, lengkap dengan sumber aturan dan tanggal berlaku.")
+    kartu_rekomendasi("beranda")
+    kolom_input("beranda", H)
+
+
+def hal_chat():
+    with kartu("chat", "Chat AI", "AI menjelaskan angka yang sudah dihitung sistem. Jika data tidak ada, AI akan mengatakannya."):
+        if not ss.chat:
+            st.markdown("**Contoh pertanyaan:**")
+            contoh = (["Bandingkan realisasi PAD dan target selama tiga tahun.",
+                       "Apa arti rasio kemandirian daerah ini?",
+                       "Buat rekomendasi untuk menekan risiko yang ditemukan."] if pemda else
+                      ["Bagaimana kesehatan keuangan perusahaan ini?",
+                       "Apa arti debt to equity perusahaan ini?",
+                       "Buat rekomendasi untuk menekan risiko yang ditemukan."])
+            for i, c in enumerate(contoh):
+                if st.button(c, key=f"contoh_{i}"):
+                    kirim_pertanyaan(c, H)
+        for m in ss.chat:
+            with st.chat_message(m["role"], avatar="👤" if m["role"] == "user" else "🛡️"):
+                st.markdown(m["content"])
+    kolom_input("chat", H)
+    if ss.chat and st.button("Hapus percakapan", key="hapus_chat"):
+        ss.chat = []
+        st.rerun()
+
+
+def hal_risiko():
+    kartu_risiko("hal")
+    if not akhir:
+        return
+    with kartu("risiko_rinci", f"Rincian penyebab ({akhir['Tahun']})",
+               "Skor 0–100, makin besar makin berisiko. Skor dihitung dari data, bukan oleh AI."):
+        st.dataframe(pd.DataFrame([{
+            "Kategori": k, "Skor": angka(akhir["Kategori"][k], 1) if akhir["Kategori"][k] is not None else "–",
+            "Tingkat": tingkat_risiko(akhir["Kategori"][k], ss.batas) if akhir["Kategori"][k] is not None else "–",
+            "Bobot": f"{ss.bobot[k]}%", "Data penyebab": akhir["Sebab"][k]} for k in KATEGORI_RISIKO]),
+            hide_index=True, width="stretch")
+        st.caption("Aplikasi tidak menyimpulkan adanya fraud tanpa bukti. Temuan ditulis sebagai indikasi yang perlu ditinjau.")
+    with kartu("risiko_tahun", "Perbandingan antar tahun"):
+        tr = tabel_risiko(H)
+        gambar(grafik_batang(tr["Tahun"], {k: tr[k].values for k in KATEGORI_RISIKO}, 320, rupiah=False), "bar_risiko")
+    kartu_rekomendasi("risiko")
+
+
+def hal_pajak():
+    with kartu("tarif_edit", "Tarif & " + ("golongan" if pemda else "dasar pengenaan") + " (isi sendiri)",
+               "Tarif tidak dipatok aplikasi. Isi sesuai " + ("Perda daerah" if pemda else "aturan pajak")
+               + " yang berlaku. Jika tarif berubah, tambah baris baru dengan tahun berlaku yang baru; "
+                 "data tahun lama tetap dihitung dengan tarif lamanya."):
+        with st.form("form_tarif", border=False):
+            edit = st.data_editor(
+                ss.tarif, num_rows="dynamic", hide_index=True, width="stretch", key=f"tarif_ed_{ss.tarif_ver}",
+                column_config={
+                    "Jenis_Pajak": st.column_config.TextColumn("Jenis pajak", required=True),
+                    "Golongan": st.column_config.TextColumn("Golongan" if pemda else "Dasar pengenaan",
+                                                           help="Kosongkan bila tarif berlaku untuk semua golongan."),
+                    "Tarif_Persen": st.column_config.NumberColumn("Tarif (%)", min_value=0.0, max_value=100.0, format="%.2f"),
+                    "Batas_Maks_Persen": st.column_config.NumberColumn(
+                        "Batas maks (%)", min_value=0.0, max_value=100.0, format="%.2f",
+                        help="Opsional. Isi batas maksimum menurut UU HKPD (UU No. 1 Tahun 2022)."),
+                    "Sumber_Aturan": st.column_config.TextColumn("Sumber aturan" + (" (nomor Perda)" if pemda else "")),
+                    "Berlaku_Mulai": st.column_config.NumberColumn("Berlaku mulai (tahun)", min_value=1990,
+                                                                  max_value=2100, step=1, format="%d"),
+                })
+            if st.form_submit_button("Simpan tarif"):
+                e = edit.copy()
+                e = e[e["Jenis_Pajak"].fillna("").astype(str).str.strip() != ""]
+                e["Golongan"] = e["Golongan"].fillna("").astype(str)
+                e["Sumber_Aturan"] = e["Sumber_Aturan"].fillna("").astype(str)
+                e["Berlaku_Mulai"] = pd.to_numeric(e["Berlaku_Mulai"], errors="coerce").fillna(th_awal).astype(int)
+                ss.tarif = e.reset_index(drop=True)
+                ss.tarif_ver += 1
+                st.rerun()
+    peringatan()
+    pj = H["pj"]
+    if pj.empty:
+        st.info("Data pajak untuk jenis pajak dan periode yang dipilih belum tersedia.")
+        return
+    with kartu("pajak_hasil", "Perhitungan pajak", "Pajak terhitung = dasar pengenaan × tarif"):
+        tampil = pd.DataFrame({
+            "Tahun": pj["Tahun"], "Jenis pajak": pj["Jenis_Pajak"], "Golongan": pj["Golongan"],
+            "Dasar pengenaan": pj["Dasar_Pengenaan"].map(rp),
+            "Tarif": pj["Tarif_Persen"].map(lambda v: pct(v, 2) if ada(v) else "belum diisi"),
+            "Pajak terhitung": pj["Pajak_Terhitung"].map(rp), "Target": pj["Target"].map(rp),
+            "Realisasi": pj["Realisasi"].map(rp), "Selisih (realisasi − terhitung)": pj["Selisih_Realisasi"].map(rp),
+            "Capaian target": pj["Capaian_Target_Persen"].map(pct)})
+        st.dataframe(tampil, hide_index=True, width="stretch")
+        with st.expander("Lihat langkah hitung"):
+            ada_tarif = pj[pj["Tarif_Persen"].notna()]
+            if ada_tarif.empty:
+                st.write("Tarif belum diisi, jadi belum ada yang dihitung.")
+            for r in ada_tarif.itertuples():
+                st.markdown(f"- **{r.Jenis_Pajak}** {('(' + r.Golongan + ')') if r.Golongan else ''} {r.Tahun}: "
+                            f"{rp(r.Dasar_Pengenaan)} × {pct(r.Tarif_Persen, 2)} = **{rp(r.Pajak_Terhitung)}**")
+        st.caption("Hasil perhitungan pajak perlu ditinjau pengguna atau tenaga pajak sebelum dipakai untuk pelaporan atau keputusan resmi.")
+    th = int(pj["Tahun"].max())
+    pa = pj[pj["Tahun"] == th].groupby("Jenis_Pajak")[["Pajak_Terhitung", "Target", "Realisasi"]].sum(min_count=1)
+    with kartu("pajak_banding", f"Potensi, target, dan realisasi ({th})"):
+        gambar(grafik_batang(pa.index, {"Pajak terhitung": pa["Pajak_Terhitung"].values,
+                                        "Target": pa["Target"].values, "Realisasi": pa["Realisasi"].values}, 330),
+               "bar_pajak")
+    with kartu("simulasi", "Simulasi perubahan tarif"):
+        bisa = pj[(pj["Tahun"] == th) & pj["Tarif_Persen"].notna()]
+        if bisa.empty:
+            st.write("Isi tarif terlebih dahulu untuk menjalankan simulasi.")
+        else:
+            opsi = [f"{r.Jenis_Pajak} | {r.Golongan}" for r in bisa.itertuples()]
+            a, b = st.columns(2)
+            pilih = a.selectbox("Jenis pajak", opsi, key="sim_pajak")
+            r = bisa.iloc[opsi.index(pilih)]
+            baru = b.number_input("Tarif baru (%)", 0.0, 100.0, float(r["Tarif_Persen"]), 0.5, key=f"sim_{pilih}")
+            kini, sim = r["Pajak_Terhitung"], r["Dasar_Pengenaan"] * baru / 100
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Dengan tarif sekarang", rp(kini))
+            c2.metric("Dengan tarif baru", rp(sim))
+            c3.metric("Perubahan", rp(sim - kini), pct(bagi(sim - kini, kini) * 100))
+            st.caption(f"Asumsi: dasar pengenaan sama dengan tahun {th} ({rp(r['Dasar_Pengenaan'])}) dan perilaku "
+                       "wajib pajak tidak berubah. Ini perkiraan, bukan jaminan.")
+
+
+def hal_keuangan():
+    ra = H["rasio"]
+    if ra.empty:
+        st.info("Data keuangan untuk periode yang dipilih belum tersedia.")
+        return
+    th = int(ra["Tahun"].iloc[-1])
+    with kartu("rasio", f"Rasio keuangan {'daerah (APBD/LKPD)' if pemda else 'perusahaan'} – {th}"):
+        st.dataframe(tabel_rasio_tampil(H), hide_index=True, width="stretch")
+        st.caption("Batas kategori mengikuti acuan umum analisis rasio dan dapat berbeda antar acuan.")
+    kol = [c for c in ra.columns if c != "Tahun"]
+    with kartu("rasio_tren", "Perbandingan antar periode"):
+        pilih = st.selectbox("Pilih rasio", kol, key="rasio_pilih")
+        gambar(grafik_garis(ra["Tahun"].tolist(), ra[pilih].tolist(), pilih, ARTI_RASIO[pilih][1], tinggi=280), "garis_rasio")
+        t = ra.copy()
+        for c in kol:
+            t[c] = t[c].map(lambda v: angka(v))
+        st.dataframe(t, hide_index=True, width="stretch")
+    with kartu("rasio_ai", "Penjelasan AI"):
+        if st.button("Jelaskan rasio ini dengan bahasa sederhana", key="btn_jelas"):
+            ss.menu_tujuan = "Chat AI"
+            kirim_pertanyaan(f"Jelaskan arti semua rasio keuangan tahun {th} dengan bahasa sederhana, "
+                             "apa yang baik, apa yang perlu diwaspadai.", H)
+        st.caption("Jawaban muncul di menu **Chat AI** dan di **Beranda**.")
+
+
+def hal_data():
+    with kartu("unggah", "Data", "Excel dan CSV dibaca langsung. Gunakan template agar format seragam."):
+        st.download_button("Unduh template Excel", template_excel(sektor), f"template_riskova_{'pemda' if pemda else 'swasta'}.xlsx",
+                           key="unduh_template")
+        st.caption("Template berisi 2 lembar: **Keuangan** (satu baris per tahun) dan **Pajak** "
+                   "(satu baris per tahun, jenis pajak, dan golongan). Semua nilai dalam rupiah penuh.")
+        peringatan()
+        if not H["catatan"]:
+            st.success("Pemeriksaan data: kolom lengkap, periode lengkap, tidak ada tahun ganda.")
+        t1, t2 = st.tabs(["Keuangan", "Pajak"])
+        t1.dataframe(H["keu"], hide_index=True, width="stretch")
+        t2.dataframe(H["pajak"], hide_index=True, width="stretch")
+        if ss.dokumen:
+            with st.expander("Teks dari Word / PDF yang diunggah"):
+                st.warning("Angka dari Word/PDF rawan salah baca, jadi **tidak dihitung otomatis**. Periksa teks di bawah, "
+                           "lalu masukkan angka yang benar ke template Excel. AI hanya memakainya sebagai bahan bacaan.")
+                st.text(ss.dokumen[:5000])
+    keu = H["keu"]
+    if keu.empty:
+        return
+    a, b = st.columns(2)
+    with a:
+        with kartu("g_target", "Target vs realisasi"):
+            if pemda:
+                gambar(grafik_batang(keu["Tahun"], {"Target PAD": keu["PAD_Target"].values,
+                                                    "Realisasi PAD": keu["PAD_Realisasi"].values}, 300), "g1")
+            else:
+                tot = H["pj"].groupby("Tahun")[["Target", "Realisasi"]].sum() if not H["pj"].empty else pd.DataFrame()
+                if tot.empty:
+                    st.write("Data pajak belum tersedia.")
+                else:
+                    gambar(grafik_batang(tot.index, {"Target pajak": tot["Target"].values,
+                                                     "Realisasi pajak": tot["Realisasi"].values}, 300), "g1")
+    with b:
+        r = keu.iloc[-1]
+        with kartu("g_donut", f"Komposisi ({int(r['Tahun'])})"):
+            if pemda:
+                lain = max(0, r["Total_Pendapatan"] - r["PAD_Realisasi"] - r["Pendapatan_Transfer"])
+                gambar(grafik_donut(["PAD", "Transfer", "Lain-lain"],
+                                    [r["PAD_Realisasi"], r["Pendapatan_Transfer"], lain], "Pendapatan", tinggi=300), "g2")
+            else:
+                gambar(grafik_donut(["Utang", "Ekuitas"], [r["Total_Utang"], r["Ekuitas"]], "Pendanaan", tinggi=300), "g2")
+    with kartu("g_prediksi", "Tren dan prediksi"):
+        kol_num = [c for c in keu.columns if c != "Tahun"]
+        c1, c2, c3 = st.columns(3)
+        pilih = c1.selectbox("Data", kol_num, index=kol_num.index(H["kol_utama"]), key="pred_data")
+        metode = c2.selectbox("Metode", ["Garis tren", "Rata-rata pertumbuhan"], key="pred_metode")
+        n = c3.slider("Tahun ke depan", 1, 3, 1, key="pred_n")
+        pr = buat_prediksi(keu["Tahun"], keu[pilih], n, metode)
+        fig = grafik_garis(keu["Tahun"].tolist(), (keu[pilih] / 1e9).tolist(), "Data nyata (Rp miliar)", "",
+                           pr[0] if pr else None, [v / 1e9 for v in pr[1]] if pr else None, tinggi=320)
+        gambar(fig, "g3")
+        if pr:
+            st.markdown(" · ".join(f"**{t}**: {rp(v)}" for t, v in zip(*pr)))
+            st.caption("Garis putus-putus adalah perkiraan. Prediksi bukan jaminan.")
+        else:
+            st.warning("Prediksi membutuhkan minimal 3 tahun data.")
+
+
+def hal_laporan():
+    with kartu("laporan", "Laporan", "Laporan memuat tanggal, sumber data, asumsi, dan catatan batas AI."):
+        st.dataframe(pd.DataFrame(list(parameter(H).items()), columns=["Parameter", "Nilai"]),
+                     hide_index=True, width="stretch")
+        nm = (nama or sektor).replace(" ", "_")
+        a, b, c = st.columns(3)
+        try:
+            a.download_button("Unduh PDF", laporan_pdf(H), f"Laporan_RISKOVA_{nm}.pdf", "application/pdf",
+                              width="stretch", key="unduh_pdf")
+        except Exception as e:
+            a.error(f"PDF gagal dibuat: {e}")
+        b.download_button("Unduh Excel", laporan_excel(H), f"Laporan_RISKOVA_{nm}.xlsx", width="stretch", key="unduh_xlsx")
+        simpan = {"sektor": sektor, "nama": nama, "pajak": daftar_pajak, "th_awal": int(th_awal),
+                  "th_akhir": int(th_akhir), "bobot": ss.bobot, "batas": ss.batas,
+                  "tarif": json.loads(ss.tarif.to_json(orient="records"))}
+        c.download_button("Simpan pengaturan & tarif", json.dumps(simpan, indent=2), f"Pengaturan_RISKOVA_{nm}.json",
+                          width="stretch", key="unduh_json")
+        st.caption("File pengaturan bisa dibuka kembali lewat menu **Pengaturan**.")
+    with kartu("laporan_ringkas", "Ringkasan"):
+        st.write(H["kesimpulan"])
+        st.markdown("\n".join(f"{i}. {r}" for i, r in enumerate(H["rekomendasi"], 1)))
+        st.caption(CATATAN_AI)
+
+
+def hal_pengaturan():
+    with kartu("set_ai", "Kunci API Groq (untuk Chat AI)"):
+        st.write("Status: " + ("✅ kunci tersedia" if kunci_api() else "❌ belum ada kunci"))
+        k = st.text_input("Kunci API Groq", value=ss.api_key, type="password", placeholder="gsk_...", key="in_api",
+                          help="Hanya dipakai selama aplikasi dibuka. Untuk permanen, simpan GROQ_API_KEY di Streamlit Secrets.")
+        m = st.selectbox("Model", MODEL_GROQ, index=MODEL_GROQ.index(ss.model), key="in_model")
+        if k != ss.api_key or m != ss.model:
+            ss.api_key, ss.model = k, m
+            st.rerun()
+    with kartu("set_bobot", "Bobot risiko (%)", "Menentukan seberapa besar pengaruh tiap kategori pada skor total."):
+        kol = st.columns(4)
+        baru = {kat: kol[i].number_input(kat, 0, 100, int(ss.bobot[kat]), 1, key=f"bobot_{kat}")
+                for i, kat in enumerate(KATEGORI_RISIKO)}
+        if sum(baru.values()) == 0:
+            st.error("Total bobot tidak boleh 0.")
+        elif baru != ss.bobot:
+            ss.bobot = baru
+            st.rerun()
+        st.caption(f"Total bobot: {sum(baru.values())}% (bila bukan 100%, bobot dihitung secara proporsional).")
+    with kartu("set_batas", "Batas tingkat risiko", "Rendah < Sedang < Tinggi < Kritis"):
+        kol = st.columns(3)
+        b1 = kol[0].number_input("Mulai Sedang", 1, 98, int(ss.batas["Sedang"]), key="batas_s")
+        b2 = kol[1].number_input("Mulai Tinggi", 2, 99, int(ss.batas["Tinggi"]), key="batas_t")
+        b3 = kol[2].number_input("Mulai Kritis", 3, 100, int(ss.batas["Kritis"]), key="batas_k")
+        if not (b1 < b2 < b3):
+            st.error("Urutan batas harus: Sedang < Tinggi < Kritis.")
+        elif {"Sedang": b1, "Tinggi": b2, "Kritis": b3} != ss.batas:
+            ss.batas = {"Sedang": b1, "Tinggi": b2, "Kritis": b3}
+            st.rerun()
+    with kartu("set_buka", "Buka kembali pengaturan & tarif"):
+        f = st.file_uploader("File pengaturan (.json) dari menu Laporan", type=["json"], key="buka_json")
+        if f and st.button("Terapkan", key="btn_terap"):
+            try:
+                d = json.load(f)
+                ss.bobot, ss.batas = d["bobot"], d["batas"]
+                t = pd.DataFrame(d["tarif"])
+                ss.tarif = t[KOLOM_TARIF] if not t.empty else tarif_kosong([], th_awal)
+                ss.tarif_ver += 1
+                st.success("Bobot, batas, dan tarif sudah diterapkan.")
+            except Exception as e:
+                st.error(f"File tidak bisa dibaca: {e}")
+    with kartu("set_reset", "Data"):
+        if st.button("Kembali ke data contoh", key="btn_reset"):
+            ss.keu, ss.pajak = contoh_data(sektor)
+            ss.data_contoh, ss.dokumen = True, ""
+            st.rerun()
+
+
+HALAMAN = {"Beranda": hal_beranda, "Chat AI": hal_chat, "Analisis Risiko": hal_risiko,
+           "Analisis Pajak": hal_pajak, "Analisis Keuangan": hal_keuangan, "Data & Grafik": hal_data,
+           "Laporan": hal_laporan, "Pengaturan": hal_pengaturan}
+
+with kiri:
+    kepala()
+    HALAMAN[menu]()
+
+# -------------- PANEL KANAN: KESIMPULAN & RINGKASAN ------------
+with kanan:
+    with kartu("patuh", "Kepatuhan Wajib Pajak" if pemda else "Kepatuhan Pajak"):
+        if ada(H["kepatuhan"]):
+            v = H["kepatuhan"]
+            gambar(grafik_donut(["Patuh", "Belum"], [v, max(0, 100 - v)], pct(v), [HIJAU, "#E1E7F2"], 190), "donut_patuh")
+            label = "Sangat Baik" if v >= 85 else "Baik" if v >= 70 else "Cukup" if v >= 50 else "Rendah"
+            st.markdown(f"<div class='rk-center'>{pil(label, 'Rendah' if v >= 70 else 'Sedang' if v >= 50 else 'Tinggi')}</div>",
+                        unsafe_allow_html=True)
+        else:
+            st.caption("Data belum tersedia. " + ("Lengkapi kolom WP_Terdaftar dan WP_Patuh." if pemda
+                                                  else "Isi tarif agar pajak terhitung bisa dibandingkan dengan pembayaran."))
+    with kartu("ringkas", "Ringkasan Data"):
+        st.markdown(f"<div class='rk-sub'>{H['label_utama']}</div><div class='rk-big'>{rp(H['nilai_utama'])}</div>",
+                    unsafe_allow_html=True)
+        if H["prediksi"]:
+            st.markdown(f"<div class='rk-sub' style='margin-top:8px'>Prediksi {H['prediksi'][0][0]}</div>"
+                        f"<div style='font-weight:700;color:{NAVY}'>{rp(H['prediksi'][1][0])}</div>"
+                        f"<div class='rk-sub'>Tren linear dari {len(H['keu'])} tahun data</div>", unsafe_allow_html=True)
+        else:
+            st.markdown("<div class='rk-sub' style='margin-top:8px'>Prediksi butuh minimal 3 tahun data</div>",
+                        unsafe_allow_html=True)
+    with kartu("simpul", "Kesimpulan Umum"):
+        st.write(H["kesimpulan"])
+        st.caption(("Angka berasal dari data contoh. " if ss.data_contoh else "") + CATATAN_AI)
