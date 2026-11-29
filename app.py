@@ -28,7 +28,8 @@ Variabel lingkungan
 Catatan
 -------
 - Data disimpan di folder data/ (JSON), jadi tetap ada saat aplikasi ditutup.
-- Impor data: CSV/TSV, Excel (.xlsx/.xlsm/.xls), Word (.docx), PDF (tabel teks).
+- Impor/unggah data: CSV/TSV, Excel (.xlsx/.xlsm/.xls), Word (.docx), PDF (tabel teks).
+  Semua sheet/tabel dalam satu berkas dibaca; boleh pilih banyak berkas sekaligus.
   Paket opsional: pip install openpyxl xlrd pypdf (Word cukup pustaka bawaan).
 - Hasil aplikasi adalah alat bantu, bukan pengganti audit atau konsultasi pajak.
 """
@@ -1454,8 +1455,13 @@ def isi_risiko(d):
 # ---------------------------------------------------------------------------
 # Impor berkas: CSV, Excel, PDF, Word
 #
-# Semua pustaka di bawah ini opsional. Kalau belum terpasang, aplikasi tetap
-# jalan dan hanya format itu yang menampilkan pesan "pip install ...".
+# Satu berkas bisa berisi banyak tabel (banyak sheet Excel, banyak tabel Word,
+# beberapa tabel dalam satu PDF). Semua tabel dibaca, jenisnya ditebak, lalu
+# diimpor sekaligus. Berkas dipilih dari daftar folder umum, jadi tidak perlu
+# mengetik path panjang.
+#
+# Pustaka di bawah ini opsional. Kalau belum terpasang, aplikasi tetap jalan
+# dan hanya format itu yang menampilkan pesan "pip install ...".
 # ---------------------------------------------------------------------------
 
 ALIAS_KOLOM = {
@@ -1549,6 +1555,8 @@ ALIAS_KOLOM = {
 
 KUNCI_BAKU = set(ALIAS_KOLOM.values())
 
+EKSTENSI_IMPOR = (".csv", ".tsv", ".txt", ".xlsx", ".xlsm", ".xls", ".docx", ".pdf")
+
 
 class BacaError(Exception):
     """Kesalahan baca berkas; pesannya sudah siap ditampilkan ke pengguna."""
@@ -1588,6 +1596,24 @@ def _cari_judul(grid):
     return None
 
 
+def _pecah_tabel(grid):
+    """Bagi grid jadi beberapa tabel: setiap baris judul memulai tabel baru."""
+    tabel = []
+    sekarang = None
+    for baris in grid:
+        if not any(str(x).strip() for x in baris):
+            continue
+        if _judul_cocok(baris):
+            if sekarang is not None and len(sekarang) >= 2:
+                tabel.append(sekarang)
+            sekarang = [baris]
+        elif sekarang is not None:
+            sekarang.append(baris)
+    if sekarang is not None and len(sekarang) >= 2:
+        tabel.append(sekarang)
+    return tabel
+
+
 def _tabel_dari_grid(grid):
     """Ubah grid baris/kolom (list list) jadi (kolom baku, list dict)."""
     grid = [b for b in grid if any(str(x).strip() for x in b)]
@@ -1612,6 +1638,29 @@ def _tabel_dari_grid(grid):
     return kolom, baris
 
 
+def _tabel_dari_grid_berkas(grid, sumber, cadangan=False):
+    """Grid satu lembar/tabel -> daftar tabel siap impor."""
+    hasil = []
+    for potong in _pecah_tabel(grid):
+        kolom, baris = _tabel_dari_grid(potong)
+        if baris:
+            hasil.append({"sumber": sumber, "kolom": kolom, "baris": baris})
+    if not hasil and cadangan:
+        kolom, baris = _tabel_dari_grid(grid)
+        if baris:
+            hasil.append({"sumber": sumber, "kolom": kolom, "baris": baris})
+    return hasil
+
+
+def _beri_nomor(tabel_semua):
+    """Beri akhiran 'tabel 1/2' bila satu sumber berisi beberapa tabel."""
+    if len(tabel_semua) < 2:
+        return tabel_semua
+    for i, tabel in enumerate(tabel_semua, 1):
+        tabel["sumber"] = f"{tabel['sumber']} · tabel {i}"
+    return tabel_semua
+
+
 def _pecah_baris(teks):
     if "\t" in teks:
         sel = [x.strip() for x in teks.split("\t")]
@@ -1631,7 +1680,7 @@ def _pecah_baris(teks):
     return [teks.strip()]
 
 
-def _tabel_dari_teks(teks):
+def _tabel_dari_teks(teks, sumber="teks"):
     """Tebak tabel dari teks polos (hasil ekstraksi PDF / paragraf Word)."""
     baris = [b.strip() for b in teks.splitlines() if b.strip()]
     judul = None
@@ -1645,7 +1694,7 @@ def _tabel_dari_teks(teks):
     if judul is None:
         raise BacaError(
             "Tabel tidak bisa dipisah otomatis dari teks berkas ini.\n"
-            "     Simpan ulang sebagai Excel/CSV, atau pakai tabel dengan pemisah\n"
+            "     Simpan ulang sebagai Excel/CSV, atau pakai tabel berpemisah\n"
             "     tab / titik koma / garis tegak (|) supaya bisa dibaca."
         )
     grid = [judul]
@@ -1658,7 +1707,7 @@ def _tabel_dari_teks(teks):
         elif len(sel) < len(judul):
             sel = sel + [""] * (len(judul) - len(sel))
         grid.append(sel)
-    return _tabel_dari_grid(grid)
+    return _tabel_dari_grid_berkas(grid, sumber, cadangan=True)
 
 
 def baca_tabel_csv(path):
@@ -1677,10 +1726,11 @@ def baca_tabel_csv(path):
         r for r in csv.reader(teks.splitlines(), delimiter=pembatas)
         if any(str(x).strip() for x in r)
     ]
-    return _tabel_dari_grid(grid)
+    return _tabel_dari_grid_berkas(grid, path.name, cadangan=True)
 
 
 def baca_tabel_excel(path):
+    """Baca SEMUA sheet; tiap sheet bisa berisi beberapa tabel."""
     try:
         from openpyxl import load_workbook
     except ImportError:
@@ -1689,24 +1739,9 @@ def baca_tabel_excel(path):
         buku = load_workbook(path, read_only=True, data_only=True)
     except Exception as e:  # berkas rusak / terkunci
         raise BacaError(f"Excel tidak bisa dibuka: {e}")
-    daftar = list(buku.sheetnames)
-    if not daftar:
-        raise BacaError("File Excel tidak punya sheet.")
-    dipilih = daftar[:1]
-    if len(daftar) > 1:
-        print(redup("  Sheet: " + ", ".join(daftar)))
-        jawab = tanya("Nama sheet (kosong = sheet pertama, 'semua' = gabung semua)", "").strip()
-        if not jawab:
-            dipilih = daftar[:1]
-        elif jawab.lower() == "semua":
-            dipilih = daftar
-        else:
-            cocok = [s for s in daftar if s.lower() == jawab.lower()]
-            if not cocok:
-                cocok = [s for s in daftar if jawab.lower() in s.lower()]
-            dipilih = cocok[:1] or daftar[:1]
-    grid = []
-    for nama in dipilih:
+    hasil = []
+    for nama in list(buku.sheetnames):
+        grid = []
         for baris_sel in buku[nama].iter_rows():
             nilai = []
             for sel in baris_sel:
@@ -1719,12 +1754,16 @@ def baca_tabel_excel(path):
                 nilai.pop()
             if any(str(x).strip() for x in nilai):
                 grid.append(nilai)
+        if grid:
+            hasil += _beri_nomor(_tabel_dari_grid_berkas(grid, f"{path.name} · {nama}"))
     buku.close()
-    if not grid:
-        raise BacaError("Sheet yang dipilih kosong.")
-    kolom, baris = _tabel_dari_grid(grid)
-    sumber = dipilih[0] if len(dipilih) == 1 else " + ".join(dipilih)
-    return kolom, baris, sumber
+    if not hasil:
+        raise BacaError(
+            "Tidak ada tabel data di Excel ini.\n"
+            "     Judul kolom harus memuat nama seperti: tahun, pad, target pad,\n"
+            "     jenis, tarif, dasar, realisasi, keuangan, kepatuhan."
+        )
+    return hasil
 
 
 def baca_tabel_xls(path):
@@ -1736,23 +1775,26 @@ def baca_tabel_xls(path):
         buku = xlrd.open_workbook(str(path))
     except Exception as e:
         raise BacaError(f"File .xls tidak bisa dibuka: {e}")
-    grid = []
+    hasil = []
     for idx in range(buku.nsheets):
         lembar = buku.sheet_by_index(idx)
+        grid = []
         for r in range(lembar.nrows):
             nilai = [lembar.cell_value(r, c) for c in range(lembar.ncols)]
             if any(str(x).strip() for x in nilai):
                 grid.append(nilai)
-    if not grid:
-        raise BacaError("File .xls tidak berisi data.")
-    kolom, baris = _tabel_dari_grid(grid)
-    # xlrd menyimpan sel persen sebagai pecahan (0,1 = 10%)
-    for kunci in ("tarif", "batas_hkpd"):
-        for b in baris:
-            v = b.get(kunci)
-            if isinstance(v, (int, float)) and 0 < v < 1:
-                b[kunci] = v * 100
-    return kolom, baris
+        if grid:
+            for tabel in _beri_nomor(_tabel_dari_grid_berkas(grid, f"{path.name} · {lembar.name}")):
+                # xlrd menyimpan sel persen sebagai pecahan (0,1 = 10%)
+                for kunci in ("tarif", "batas_hkpd"):
+                    for b in tabel["baris"]:
+                        v = b.get(kunci)
+                        if isinstance(v, (int, float)) and 0 < v < 1:
+                            b[kunci] = v * 100
+                hasil.append(tabel)
+    if not hasil:
+        raise BacaError("Tidak ada tabel data di file .xls ini.")
+    return hasil
 
 
 def baca_tabel_word(path):
@@ -1771,7 +1813,8 @@ def baca_tabel_word(path):
     def teks_paragraf(p):
         return "".join(t.text or "" for t in p.iter(ns + "t")).strip()
 
-    tabel = []
+    hasil = []
+    nomor = 0
     for tbl in akar.iter(ns + "tbl"):
         isi_tabel = []
         for tr in tbl.findall(ns + "tr"):
@@ -1781,24 +1824,17 @@ def baca_tabel_word(path):
                 sel.append(" ".join(x for x in bagian_sel if x).strip())
             if any(sel):
                 isi_tabel.append(sel)
-        if isi_tabel:
-            tabel.append(isi_tabel)
-
-    pilihan = None
-    for t in tabel:
-        idx = _cari_judul(t)
-        if idx is not None:
-            pilihan = t
-            break
-    if pilihan is None and tabel:
-        pilihan = tabel[0]
-    if pilihan:
-        return _tabel_dari_grid(pilihan)
+        if not isi_tabel:
+            continue
+        nomor += 1
+        hasil += _tabel_dari_grid_berkas(isi_tabel, f"{path.name} · tabel {nomor}")
+    if hasil:
+        return hasil
 
     teks = "\n".join(teks_paragraf(p) for p in akar.iter(ns + "p"))
     if not teks.strip():
         raise BacaError("Dokumen Word kosong.")
-    return _tabel_dari_teks(teks)
+    return _tabel_dari_teks(teks, path.name)
 
 
 def _pdf_grid(pembaca):
@@ -1866,8 +1902,9 @@ def baca_tabel_pdf(path):
     except Exception as e:
         raise BacaError(f"PDF tidak bisa dibaca: {e}")
     grid = _pdf_grid(pembaca)
-    if grid and _cari_judul(grid) is not None:
-        return _tabel_dari_grid(grid)
+    hasil = _beri_nomor(_tabel_dari_grid_berkas(grid, path.name)) if grid else []
+    if hasil:
+        return hasil
     try:
         teks = "\n".join((hal.extract_text() or "") for hal in pembaca.pages)
     except Exception as e:
@@ -1877,32 +1914,27 @@ def baca_tabel_pdf(path):
             "PDF tidak punya teks yang bisa diambil (kemungkinan hasil scan/gambar).\n"
             "     Salin tabelnya ke Excel/CSV, atau pakai PDF yang teksnya bisa dipilih."
         )
-    return _tabel_dari_teks(teks)
+    return _tabel_dari_teks(teks, path.name)
 
 
-def baca_berkas(path):
-    """Kembalikan (kolom, baris, sumber) dari berkas apa pun yang didukung."""
+def baca_semua_tabel(path):
+    """Kembalikan daftar tabel dari satu berkas apa pun yang didukung."""
     akhiran = path.suffix.lower()
     if akhiran in (".csv", ".tsv", ".txt"):
-        kolom, baris = baca_tabel_csv(path)
-        return kolom, baris, "CSV/teks"
+        return baca_tabel_csv(path)
     if akhiran in (".xlsx", ".xlsm"):
-        kolom, baris, sheet = baca_tabel_excel(path)
-        return kolom, baris, f"Excel, sheet {sheet}"
+        return baca_tabel_excel(path)
     if akhiran == ".xls":
-        kolom, baris = baca_tabel_xls(path)
-        return kolom, baris, "Excel .xls"
+        return baca_tabel_xls(path)
     if akhiran == ".docx":
-        kolom, baris = baca_tabel_word(path)
-        return kolom, baris, "Word .docx"
+        return baca_tabel_word(path)
     if akhiran == ".pdf":
-        kolom, baris = baca_tabel_pdf(path)
-        return kolom, baris, "PDF"
+        return baca_tabel_pdf(path)
     if akhiran in (".doc", ".odt", ".ods"):
-        raise BacaError("Format .doc/.odt/.ods belum didukung. Simpan ulang sebagai .docx / .xlsx.")
+        raise BacaError("Format .doc/.odt/.ods belum didukung. Simpan ulang sebagai .docx / .xlsx / .pdf.")
     raise BacaError(
         f"Format '{akhiran or 'tanpa akhiran'}' belum didukung.\n"
-        "     Gunakan .csv, .xlsx, .xls, .docx, atau .pdf."
+        "     Gunakan: .csv .tsv .xlsx .xls .docx .pdf"
     )
 
 
@@ -2021,78 +2053,199 @@ def _daerah_impor(store, nama):
     return store["daerah"][nama]
 
 
+# ---------------------------------------------------------------------------
+# Unggah berkas (pilih dari folder, tanpa mengetik path)
+# ---------------------------------------------------------------------------
+
+def folder_unggah():
+    """Folder yang biasa berisi berkas unduhan / dokumen."""
+    rumah = Path.home()
+    kandidat = [
+        BASE_DIR,
+        rumah / "Download",
+        rumah / "Downloads",
+        rumah / "Documents",
+        rumah / "Dokumen",
+        rumah / "storage" / "downloads",
+        rumah / "storage" / "shared",
+        Path("/sdcard/Download"),
+        Path("/sdcard/Documents"),
+        Path("/storage/emulated/0/Download"),
+        Path("/storage/emulated/0/Documents"),
+    ]
+    hasil = []
+    for folder in kandidat:
+        try:
+            if folder.is_dir() and folder not in hasil:
+                hasil.append(folder)
+        except OSError:
+            continue
+    return hasil
+
+
+def _ukuran_berkas(byte):
+    if byte >= 1_000_000:
+        return f"{byte / 1_000_000:.1f} MB"
+    return f"{max(1, byte // 1000)} KB"
+
+
+def _daftar_berkas_unggah():
+    """Berkas yang didukung di folder umum, terbaru dulu."""
+    unik = {}
+    for folder in folder_unggah():
+        try:
+            isi = list(folder.iterdir())
+        except OSError:
+            continue
+        for p in isi:
+            try:
+                if not p.is_file() or p.suffix.lower() not in EKSTENSI_IMPOR:
+                    continue
+                kunci = str(p.resolve()).lower()
+                if kunci in unik:
+                    continue
+                stat = p.stat()
+            except OSError:
+                continue
+            unik[kunci] = (stat.st_mtime, p, stat.st_size)
+    urut = sorted(unik.values(), key=lambda x: -x[0])[:30]
+    return urut
+
+
+def pilih_berkas_unggah():
+    """Pilih satu/banyak berkas: nomor dari daftar, path, atau folder."""
+    while True:
+        urut = _daftar_berkas_unggah()
+        print()
+        if urut:
+            print(tebal("  Berkas yang bisa diunggah:"))
+            for i, (_, p, ukuran) in enumerate(urut, 1):
+                print(f"  {i:>2}) {p.name[:38]:<38} {_ukuran_berkas(ukuran):>7}  {redup(str(p.parent))}")
+        else:
+            print(kuning("  Tidak ada berkas CSV/Excel/Word/PDF di folder umum."))
+        print(redup("  Ketik nomor (boleh 1,3), path lengkap, atau folder untuk semua berkas."))
+        jawab = tanya("Berkas", "").strip().strip('"').strip("'")
+        if not jawab:
+            return []
+        if re.fullmatch(r"[\d,\s]+", jawab):
+            dipilih = []
+            for potong in jawab.replace(" ", "").split(","):
+                if potong.isdigit() and 1 <= int(potong) <= len(urut):
+                    p = urut[int(potong) - 1][1]
+                    if p not in dipilih:
+                        dipilih.append(p)
+            if not dipilih:
+                print(kuning("  Nomor itu tidak ada di daftar."))
+                continue
+            return dipilih
+
+        path = Path(jawab).expanduser()
+        if not path.is_absolute() and not path.exists():
+            for dasar in (BASE_DIR, Path.home(), Path("/sdcard"), Path("/storage/emulated/0")):
+                if (dasar / path).exists():
+                    path = dasar / path
+                    break
+        if path.is_dir():
+            isi = []
+            for p in sorted(path.iterdir(), key=lambda x: -x.stat().st_mtime if x.is_file() else 0):
+                if p.is_file() and p.suffix.lower() in EKSTENSI_IMPOR:
+                    isi.append(p)
+            if not isi:
+                print(kuning(f"  Tidak ada berkas yang didukung di {path}"))
+                continue
+            print(hijau(f"  {len(isi)} berkas ditemukan di {path}"))
+            return isi[:50]
+        if path.is_file():
+            if path.suffix.lower() not in EKSTENSI_IMPOR:
+                print(kuning(f"  Format {path.suffix or '(tanpa akhiran)'} belum didukung. "
+                             "Gunakan: " + " ".join(EKSTENSI_IMPOR)))
+                continue
+            return [path]
+        print(merah(f"  Berkas tidak ditemukan: {path}"))
+        print(redup("  Contoh: /sdcard/Download/data.xlsx"))
+
+
 def impor_berkas(store, d):
-    """Impor data dari CSV, Excel, PDF, atau Word."""
-    jalur = tanya("Path berkas (CSV/XLSX/XLS/DOCX/PDF)").strip().strip('"').strip("'")
-    if not jalur:
-        return
-    path = Path(jalur).expanduser()
-    if not path.is_absolute():
-        path = BASE_DIR / path
-    if not path.is_file():
-        print(merah(f"  File tidak ditemukan: {path}"))
-        return
-    print(redup(f"  Membaca {path.name} ..."))
-    try:
-        kolom, baris, sumber = baca_berkas(path)
-    except BacaError as e:
-        print(merah(f"  {e}"))
-        return
-    except Exception as e:  # jaring pengaman: jangan sampai aplikasi mati
-        print(merah(f"  Gagal membaca berkas: {e}"))
-        return
-    if not baris:
-        print(kuning("  Tidak ada baris data di berkas ini."))
+    """Unggah berkas, baca SEMUA tabelnya, lalu impor sekaligus."""
+    print(redup("  Format: CSV, Excel (.xlsx/.xlsm/.xls), Word (.docx), PDF bertabel teks."))
+    paths = pilih_berkas_unggah()
+    if not paths:
+        print(kuning("  Tidak ada berkas dipilih."))
         return
 
-    print(redup(f"  Sumber: {sumber}"))
-    print(redup("  Kolom: " + (", ".join(k for k in kolom if k) or "-")))
-    print(redup(f"  Jumlah baris: {len(baris)}"))
+    siap = []
+    tanpa_jenis = []
+    for path in paths:
+        try:
+            tabel_semua = baca_semua_tabel(path)
+        except BacaError as e:
+            print(merah(f"  {path.name}: {e}"))
+            continue
+        except Exception as e:  # jaring pengaman: jangan sampai aplikasi mati
+            print(merah(f"  {path.name}: gagal dibaca ({type(e).__name__}: {e})"))
+            continue
+        if not tabel_semua:
+            print(kuning(f"  {path.name}: tidak ada tabel data yang dikenali."))
+            continue
+        print()
+        print(tebal(f"  {path.name}: {len(tabel_semua)} tabel ditemukan"))
+        for tabel in tabel_semua:
+            jenis = tebak_jenis(tabel["kolom"])
+            kolom_teks = ", ".join(k for k in tabel["kolom"] if k) or "-"
+            print(f"    - {tabel['sumber']}: {len(tabel['baris'])} baris | {jenis or 'jenis belum dikenali'}")
+            print(redup(f"      kolom: {kolom_teks}"))
+            if jenis:
+                siap.append((tabel, jenis))
+            else:
+                tanpa_jenis.append(tabel)
+
+    for tabel in list(tanpa_jenis):
+        print()
+        print(kuning(f"  Tabel ini jenisnya belum dikenali: {tabel['sumber']}"))
+        print(redup("    kolom: " + (", ".join(k for k in tabel["kolom"] if k) or "-")))
+        jawab = tanya("Jenis data (keuangan/pajak/risiko, kosongkan untuk lewati)", "").strip().lower()
+        if jawab in ("keuangan", "pajak", "risiko"):
+            siap.append((tabel, jawab))
+        else:
+            print(redup("    tabel dilewati."))
+
+    if not siap:
+        print()
+        print(kuning("  Tidak ada data yang bisa diimpor."))
+        catatan("Judul kolom yang dikenali: tahun, pad, target pad, transfer, total pendapatan,")
+        catatan("jenis, golongan, tarif, dasar, realisasi, batas hkpd, sumber, keuangan,")
+        catatan("kepatuhan, operasional, fraud — plus kolom 'daerah' kalau berkas berisi banyak daerah.")
+        return
+
+    jumlah = {}
+    for tabel, jenis in siap:
+        jumlah[jenis] = jumlah.get(jenis, 0) + len(tabel["baris"])
+    ringkasan = ", ".join(f"{j} {n} baris" for j, n in jumlah.items())
     print()
-    for contoh in baris[:2]:
-        potong = [
-            f"{k}={str(contoh.get(k, '')).strip()[:28]}"
-            for k in kolom
-            if k and k in contoh
-        ]
-        print(redup("    " + " | ".join(potong)))
-    print()
-
-    jenis = tebak_jenis(kolom)
-    if jenis:
-        print(hijau(f"  Jenis data terdeteksi otomatis: {jenis}"))
-    else:
-        print(kuning("  Jenis data tidak terdeteksi dari kolom; isi manual."))
-    jawab = tanya("Jenis data (keuangan/pajak/risiko)", jenis or "").strip().lower()
-    if jawab not in ("keuangan", "pajak", "risiko"):
-        print(merah("  Jenis data harus keuangan, pajak, atau risiko."))
-        return
-
-    pakai_daerah = "daerah" in {k for k in kolom if k}
-    if pakai_daerah:
-        print(hijau("  Kolom 'daerah' ada: tiap baris masuk ke daerahnya sendiri."))
-        d = _daerah_impor(store, _teks_sel(baris[0].get("daerah"), "")) or d
-
-    if not tanya_ya(f"Impor {len(baris)} baris sebagai data {jawab}?", "y"):
+    print(tebal(f"  Akan diimpor: {ringkasan} dari {len(paths)} berkas"))
+    print(redup(f"  Daerah tujuan: {d.get('nama', '-')} (kecuali baris yang punya kolom 'daerah')"))
+    if not tanya_ya("Lanjut impor?", "y"):
         return
 
     masuk, lewat = 0, 0
-    for b in baris:
-        target = d
-        if pakai_daerah:
-            target = _daerah_impor(store, b.get("daerah")) or d
-        try:
-            terapkan_baris(target, jawab, b)
-            masuk += 1
-        except (ValueError, KeyError, TypeError) as e:
-            lewat += 1
-            if lewat <= 5:
-                print(kuning(f"  Baris dilewati ({e})."))
+    for tabel, jenis in siap:
+        pakai_daerah = "daerah" in {k for k in tabel["kolom"] if k}
+        for b in tabel["baris"]:
+            target = d
+            if pakai_daerah:
+                target = _daerah_impor(store, b.get("daerah")) or d
+            try:
+                terapkan_baris(target, jenis, b)
+                masuk += 1
+            except (ValueError, KeyError, TypeError) as e:
+                lewat += 1
+                if lewat <= 5:
+                    print(kuning(f"  Baris dilewati ({e})."))
     for data_daerah in store.get("daerah", {}).values():
         urutkan_data(data_daerah)
-    print(hijau(f"  {masuk} baris diimpor sebagai data {jawab}."))
+    print(hijau(f"  Selesai: {masuk} baris masuk ke data."))
     if lewat:
-        print(kuning(f"  {lewat} baris dilewati karena tidak lengkap/rusak."))
+        print(kuning(f"  {lewat} baris dilewati karena tahun/nilai tidak lengkap."))
 
 
 def ekspor_template():
@@ -2206,13 +2359,13 @@ def menu_data(store):
         print("  1) Tambah/ubah data keuangan")
         print("  2) Tambah/ubah data pajak")
         print("  3) Tambah/ubah skor risiko")
-        print("  4) Impor CSV / Excel / PDF / Word")
+        print("  4) Unggah / impor berkas (CSV, Excel, PDF, Word)")
         print("  5) Muat data contoh (Kab. Contoh A & B)")
         print("  6) Tambah daerah / ganti daerah aktif")
         print("  7) Hapus daerah")
         print("  8) Ekspor template CSV/Excel")
         print("  0) Kembali")
-        catatan("Format impor: .csv .tsv .xlsx .xls .docx .pdf")
+        catatan("Format: .csv .tsv .xlsx .xls .docx .pdf | satu berkas boleh berisi banyak tabel")
         pilihan = tanya("Pilih", "0")
         if pilihan == "0":
             return
